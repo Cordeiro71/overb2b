@@ -1,4 +1,5 @@
 'use client';
+import { CampaignNav } from '@/components/SectionNav';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -68,14 +69,14 @@ export default function AutomationsPage() {
     setSelectedPreset(preset);
     const meta = AUTOMATION_PRESETS.find((p) => p.key === preset);
     setNewName(meta ? meta.name : '');
-    setNewClientId(selectedClientId || clients[0]?.id || '');
+    setNewClientId(selectedClientId || '');
     setError('');
     setCreateOpen(true);
   }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
-    const targetClient = newClientId || selectedClientId || clients[0]?.id;
+    const targetClient = newClientId || selectedClientId;
     if (!targetClient) {
       setError('Crie pelo menos um cliente antes de montar um fluxo.');
       return;
@@ -107,6 +108,17 @@ export default function AutomationsPage() {
   async function toggleStatus(item: AutomationListItem, e: React.MouseEvent) {
     e.stopPropagation();
     const next = item.status === 'active' ? 'paused' : 'active';
+    if (
+      next === 'active' &&
+      !confirm(
+        'Ativar ' +
+          item.name +
+          ' para ' +
+          item.client_name +
+          '? Os contatos inscritos poderão receber mensagens.',
+      )
+    )
+      return;
     const res = await fetch(`/api/automations/${item.id}/status`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -139,14 +151,14 @@ export default function AutomationsPage() {
     <div className="space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="page-title">Fluxos</h1>
-          <p className="text-sm text-muted">Monte uma sequência do zero ou use um modelo.</p>
+          <h1 className="page-title">Campanhas</h1>
         </div>
         <button onClick={() => openCreate(null)} className="btn">
           <Plus className="h-4 w-4" />
           Novo fluxo
         </button>
       </div>
+      <CampaignNav />
 
       {/* Existing Automations Table */}
       <div className="data-table">
@@ -283,13 +295,9 @@ export default function AutomationsPage() {
                   <Badge variant={preset.key === 'outbound_classic' ? 'success' : 'primary'}>
                     {preset.badge}
                   </Badge>
-                  <span className="text-[11px] font-semibold text-muted">
-                    {preset.stepsCount} blocos
-                  </span>
+                  <span className="text-[11px] font-semibold text-muted">{preset.stepsCount} blocos</span>
                 </div>
-                <h3 className="mt-3 text-sm font-bold text-ink group-hover:text-accent">
-                  {preset.name}
-                </h3>
+                <h3 className="mt-3 text-sm font-bold text-ink group-hover:text-accent">{preset.name}</h3>
                 <p className="mt-1.5 text-xs leading-relaxed text-muted">{preset.description}</p>
               </div>
               <span className="mt-4 text-xs font-semibold text-accent">Usar este modelo →</span>
@@ -318,10 +326,11 @@ export default function AutomationsPage() {
             <select
               id="cliente"
               required
-              value={newClientId || selectedClientId || clients[0]?.id || ''}
+              value={newClientId || selectedClientId || ''}
               onChange={(e) => setNewClientId(e.target.value)}
               className="w-full border border-rule px-3 py-2 text-sm"
             >
+              <option value="">Escolha o cliente</option>
               {clients.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

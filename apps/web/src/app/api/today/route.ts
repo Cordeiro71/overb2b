@@ -1,3 +1,4 @@
+import { alreadyQualified, completeMeeting } from '@/lib/meetings';
 import { z } from 'zod';
 import { query, observe, todayQueue, withTransaction, extractDomainFromEmail } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
@@ -27,10 +28,10 @@ export async function GET(request: Request) {
       todayQueue(org, client || null),
       query('select id,name from users where organization_id=$1 and is_active order by name,id', [org]),
       query(
-        `select count(distinct thread_id) filter(where action='reply') replies,
-        count(distinct thread_id) filter(where action='meeting' and details->>'outcome'='qualified') qualified
-        from recovery_actions where organization_id=$1 and ($2::bigint is null or client_id=$2)
-        and created_at>=now()-interval '30 days'`,
+        `select count(distinct thread_id) filter(where kind='reply') replies,
+        count(distinct thread_id) filter(where kind='qualified') qualified
+        from commercial_outcomes where organization_id=$1 and ($2::bigint is null or client_id=$2)
+        and at_time>=now()-interval '30 days'`,
         [org, client || null],
       ),
     ]);
@@ -109,6 +110,11 @@ export async function POST(request: Request) {
             return problem('Escolha uma data futura.');
           if (outcome !== 'scheduled' && Date.parse(at) > Date.now())
             return problem('A reunião ainda não aconteceu.');
+          if (outcome === 'qualified') {
+            if (await alreadyQualified(tx, org, clientId, at, threadId))
+              return problem('Esta reunião já foi qualificada neste horário.', 409);
+            await completeMeeting(tx, org, threadId, at);
+          }
         }
         if (action === 'block') {
           await tx.query(

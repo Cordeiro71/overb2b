@@ -64,7 +64,7 @@
   padding: 0 12px;
   min-height: 41px;
   margin-top: 2px;
-  color: #454545;
+  color: var(--color-copy);
   font-size: 14px;
   font-weight: 500;
   letter-spacing: -0.015em;
@@ -246,5 +246,132 @@
   }
   .toolbar .btn {
     padding-inline: 8px;
+  }
+}
+
+.sidebar nav {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 34px;
+  padding-bottom: 12px;
+}
+.sidebar section + section {
+  margin-top: 0;
+}
+.section-nav {
+  display: flex;
+  gap: 0 24px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 550;
+}
+.section-nav a,
+.section-nav button {
+  padding: 12px 0;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+.section-nav [aria-current='page'],
+.section-nav [aria-pressed='true'] {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.section-nav a:hover,
+.section-nav button:hover {
+  color: var(--accent);
+}
+summary {
+  cursor: pointer;
+}
+input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+@media (max-width: 639px) {
+  .section-nav {
+    gap: 0 16px;
+  }
+  .section-nav a,
+  .section-nav button {
+    min-height: 44px;
+    font-size: 13px;
+  }
+}
+
+.entry-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 400;
+  border: 1px solid var(--color-rule);
+  background: #fff;
+}
+
+.daily-main {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.daily-item {
+  padding: 19px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.daily-item.selected {
+  background: var(--soft);
+  box-shadow: inset 2px 0 var(--accent);
+}
+.daily-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(420px, 53%);
+  align-items: start;
+}
+.daily-detail {
+  position: sticky;
+  top: var(--bar);
+  display: flex;
+  flex-direction: column;
+  background: white;
+  border: 1px solid var(--line);
+  max-height: calc(100dvh - var(--bar));
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.daily-detail > div,
+.daily-detail > form {
+  flex-shrink: 0;
+}
+@media (max-width: 1023px) {
+  .daily-split {
+    display: block;
+  }
+  .daily-detail {
+    position: fixed;
+    inset: 0;
+    z-index: 35;
+    max-height: 100dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  body:has(.daily-detail) {
+    overflow: hidden;
+  }
+}
+@media (max-width: 580px) {
+  .daily-main {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0;
+  }
+  .daily-main > div:last-child {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .daily-item {
+    padding: 15px 5px 2px;
   }
 }

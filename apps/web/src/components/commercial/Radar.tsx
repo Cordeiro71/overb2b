@@ -3,7 +3,6 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, Settings2, Upload } from 'lucide-react';
 import { useClientScope } from '../ClientContext';
-import { Modal } from '../ui';
 import {
   ChooseClient,
   Save,
@@ -19,6 +18,7 @@ import {
   useLoad,
   names,
 } from './common';
+import NewContact from './NewContact';
 import Connections from './Connections';
 
 type Profile = {
@@ -35,6 +35,7 @@ type Profile = {
 };
 type Config = { admin: boolean; users: { id: string; name: string }[]; me: string; profile?: Profile };
 type Account = {
+  thread_id: string | null;
   company_id: string;
   name: string;
   cnpj_root: string;
@@ -86,7 +87,7 @@ function Settings({
   client: string;
   config: Config;
   reload: () => void;
-  initial: boolean;
+  initial: string;
 }) {
   const p = config.profile;
   const [view, set] = useState(initial ? 'Conexões' : 'Oferta');
@@ -154,43 +155,46 @@ function Settings({
           <p className="text-xs text-muted">
             Mudar oferta, função ou finalidade exige confirmar novamente os contatos do Radar.
           </p>
-          <div className={grid}>
-            <label>
-              Intervalo mínimo em dias
+          <details>
+            <summary className="cursor-pointer">Limites de contato e custos</summary>
+            <div className={grid}>
+              <label>
+                Intervalo mínimo em dias
+                <input
+                  required
+                  name="days"
+                  className={field}
+                  type="number"
+                  min="1"
+                  max="90"
+                  defaultValue={p?.cooldown ?? 3}
+                />
+              </label>
+              <label>
+                Envios em 7 dias por empresa
+                <input
+                  required
+                  name="cap"
+                  className={field}
+                  type="number"
+                  min="1"
+                  max="10"
+                  defaultValue={p?.weekly_cap ?? 2}
+                />
+              </label>
+            </div>
+            <label className="block">
+              Limite de custos manuais em 90 dias (R$)
               <input
-                required
-                name="days"
                 className={field}
                 type="number"
-                min="1"
-                max="90"
-                defaultValue={p?.cooldown ?? 3}
+                name="budget"
+                min={0}
+                step=".01"
+                defaultValue={(p?.budget || 0) / 100}
               />
             </label>
-            <label>
-              Envios em 7 dias por empresa
-              <input
-                required
-                name="cap"
-                className={field}
-                type="number"
-                min="1"
-                max="10"
-                defaultValue={p?.weekly_cap ?? 2}
-              />
-            </label>
-          </div>
-          <label className="block">
-            Limite de custos manuais em 90 dias (R$)
-            <input
-              className={field}
-              type="number"
-              name="budget"
-              min={0}
-              step=".01"
-              defaultValue={(p?.budget || 0) / 100}
-            />
-          </label>
+          </details>
           <label className="block">
             Link de agenda (opcional)
             <input
@@ -239,12 +243,20 @@ function Settings({
           </label>
         </Save>
       ) : (
-        <Connections client={client} destination={destination} />
+        <Connections client={client} initial={initial} destination={destination} />
       )}
     </div>
   );
 }
-function Market({ client, finish }: { client: string; finish: () => void }) {
+export function Market({
+  client,
+  finish,
+  file: input,
+}: {
+  client: string;
+  finish: () => void;
+  file?: File;
+}) {
   const [preview, set] = useState<{ counts: Preview; payload: object }>();
   return preview ? (
     <Save
@@ -270,7 +282,7 @@ function Market({ client, finish }: { client: string; finish: () => void }) {
     <Save
       label="Conferir arquivo"
       submit={async (f) => {
-        const file = f.get('file') as File;
+        const file = input || (f.get('file') as File);
         if (file.size > 2000000) throw Error('O limite é de 2 MB.');
         const payload = {
           action: 'market',
@@ -289,24 +301,31 @@ function Market({ client, finish }: { client: string; finish: () => void }) {
       <div className={grid}>
         <label>
           Fonte
-          <select name="source" className={field}>
+          <select defaultValue="csv" name="source" className={field}>
             <option value="overintel">Mercado do OverIntel</option>
             <option value="csv">CSV próprio</option>
           </select>
         </label>
         <label>
           Versão ou data da fonte
-          <input className={field} required name="version" />
+          <input
+            className={field}
+            required
+            name="version"
+            defaultValue={input ? new Date(input.lastModified).toISOString().slice(0, 10) : undefined}
+          />
         </label>
       </div>
-      <input
-        aria-label="Arquivo de empresas"
-        required
-        type="file"
-        name="file"
-        accept=".csv"
-        className="w-full"
-      />
+      {!input && (
+        <input
+          aria-label="Arquivo de empresas"
+          required
+          type="file"
+          name="file"
+          accept=".csv"
+          className="w-full"
+        />
+      )}
       <a
         className={link}
         href={
@@ -345,6 +364,11 @@ function Detail({
             ? ' · Abertura em ' + new Date(r.established).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
             : ''}
         </p>
+        {r.thread_id && (
+          <Link className={link} href={'/unibox?threadId=' + r.thread_id}>
+            Abrir última conversa
+          </Link>
+        )}
         <Outcome client={client} company={r.company_id} refresh={reload} />
         {r.events.map((e) => (
           <div key={e.id} className="border-t border-line pt-3 space-y-1 break-words">
@@ -411,15 +435,13 @@ function Detail({
             </span>
           </p>
         ))}
-        {!contacts.length && (
-          <p>
-            Adicione um contato com cargo e o mesmo CNPJ em{' '}
-            <Link className={link} href="/leads">
-              Empresas
-            </Link>
-            . Valide o endereço antes de aprovar.
-          </p>
-        )}
+        <details>
+          <summary className="cursor-pointer font-medium">Adicionar contato</summary>
+          <NewContact company={r.company_id} done={reload} />
+        </details>
+        <Link href="/leads" className={link}>
+          Validar contatos
+        </Link>
         {r.proof && (
           <p className="text-copy">
             {r.proof}
@@ -506,8 +528,13 @@ function Detail({
         {r.site && (
           <p className="break-words text-xs">
             {r.site} ·{' '}
-            {r.check_error ||
-              (r.checked_at ? 'Verificada em ' + date(r.checked_at) : 'Aguardando leitura')}
+            {r.check_error && (
+              <span className="text-danger">Leitura desatualizada · {r.check_error} · </span>
+            )}
+            {r.checked_at
+              ? 'Última consulta em ' +
+                new Date(r.checked_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+              : 'Aguardando leitura'}
           </p>
         )}
       </div>
@@ -574,7 +601,7 @@ function Patterns({ rows, choose }: { rows: Account[]; choose: (v: string) => vo
 function RadarClient({ client }: { client: string }) {
   const accounts = useLoad<{ accounts: Account[] }>(client, 'radar');
   const config = useLoad<Config>(client);
-  const [dialog, open] = useState(location.search.includes('connect=') ? 'connections' : '');
+
   const [filter, select] = useState('all');
   const [query, search] = useState('');
   const [limit, show] = useState(30);
@@ -616,15 +643,15 @@ function RadarClient({ client }: { client: string }) {
         </div>
         {admin && (
           <div className="flex flex-wrap gap-2">
-            <button className="btn secondary" onClick={() => open('settings')}>
+            <Link className="btn secondary" href="/preferences">
               <Settings2 />
               {profile ? 'Configurar' : 'Definir oferta'}
-            </button>
+            </Link>
             {profile && (
-              <button className="btn" onClick={() => open('market')}>
+              <Link className="btn" href="/imports">
                 <Upload />
                 Importar empresas
-              </button>
+              </Link>
             )}
           </div>
         )}
@@ -739,17 +766,26 @@ function RadarClient({ client }: { client: string }) {
                     </span>
                   </span>
                   <span className="text-copy">
-                    {filter === 'media'
-                      ? money(r.idle_media)
-                      : filter === 'open' && r.open_proposal
-                        ? 'Proposta de ' + date(r.open_proposal)
-                        : r.events.find((e) => e.decision === 'review')
-                          ? 'Conferir mudança'
-                          : r.won
-                            ? 'Venda registrada'
-                            : r.score.direct
-                              ? 'Interesse registrado'
-                              : 'Em observação'}
+                    {filter === 'all' &&
+                    r.events[0]?.decision !== 'dismissed' &&
+                    r.events[0]?.evidence ? (
+                      <>
+                        {r.events[0].evidence.slice(0, 90)}
+                        <small className="block text-muted">{date(r.events[0].occurred_at)}</small>
+                      </>
+                    ) : filter === 'media' ? (
+                      money(r.idle_media)
+                    ) : filter === 'open' && r.open_proposal ? (
+                      'Proposta de ' + date(r.open_proposal)
+                    ) : r.events.find((e) => e.decision === 'review') ? (
+                      'Conferir mudança'
+                    ) : r.won ? (
+                      'Venda registrada'
+                    ) : r.score.direct ? (
+                      'Interesse registrado'
+                    ) : (
+                      'Em observação'
+                    )}
                   </span>
                   <span>{r.eligible ? 'Contato elegível' : 'Contato pendente'}</span>
                   <span className="text-xs text-muted">
@@ -772,39 +808,16 @@ function RadarClient({ client }: { client: string }) {
             )}
           </div>
         ))}
-      {dialog && admin && (
-        <Modal
-          open
-          title={dialog === 'market' ? 'Importar empresas' : 'Configurar Radar'}
-          onClose={() => {
-            open('');
-            history.replaceState(null, '', location.pathname);
-          }}
-        >
-          {dialog === 'market' ? (
-            <Market
-              client={client}
-              finish={() => {
-                accounts.reload();
-                open('');
-              }}
-            />
-          ) : (
-            <Settings
-              client={client}
-              initial={dialog === 'connections'}
-              config={config.data}
-              reload={() => {
-                config.reload();
-                accounts.reload();
-              }}
-            />
-          )}
-        </Modal>
-      )}
     </div>
   );
 }
 export default function Radar({ client }: { client: string }) {
   return client ? <RadarClient client={client} /> : <ChooseClient />;
+}
+
+export function Preferences({ client, initial }: { client: string; initial: string }) {
+  const config = useLoad<Config>(client);
+  if (config.status || !config.data) return config.status;
+  if (!config.data.admin) return <p>Somente administradores podem editar as preferências.</p>;
+  return <Settings client={client} initial={initial} config={config.data} reload={config.reload} />;
 }

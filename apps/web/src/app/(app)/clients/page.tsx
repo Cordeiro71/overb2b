@@ -1,4 +1,5 @@
 'use client';
+import { ClientNav } from '@/components/SectionNav';
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -43,6 +44,18 @@ export default function ClientsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const [editing, edit] = useState('');
+  function openClient(c?: ClientRecord) {
+    edit(c?.id || '');
+    setName(c?.name || '');
+    setCompanyDomain(c?.company_domain || '');
+    setIndustry(c?.industry || '');
+    setIcpProfile(c?.icp_profile || 'mixed');
+    setAlertWebhookUrl(c?.alert_webhook_url || '');
+    setNotes(c?.notes || '');
+    setError('');
+    setModalOpen(true);
+  }
   async function load() {
     setLoading(true);
     try {
@@ -63,8 +76,8 @@ export default function ClientsPage() {
     setSaving(true);
     setError('');
     try {
-      const res = await fetch('/api/clients', {
-        method: 'POST',
+      const res = await fetch(editing ? '/api/clients/' + editing : '/api/clients', {
+        method: editing ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name,
@@ -103,15 +116,13 @@ export default function ClientsPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="page-title">Clientes</h1>
-          <p className="text-sm text-muted">
-            Gerencie os dados, as caixas e as campanhas de cada cliente.
-          </p>
         </div>
-        <button onClick={() => setModalOpen(true)} className="btn">
+        <button onClick={() => openClient()} className="btn">
           <Plus className="h-4 w-4" />
           Novo cliente
         </button>
       </div>
+      <ClientNav />
 
       {loading ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -163,9 +174,7 @@ export default function ClientsPage() {
                     <p className="text-xs text-muted">Leads</p>
                   </div>
                   <div>
-                    <p className="mt-1 text-lg font-medium text-ink tabular-nums">
-                      {c.active_campaigns}
-                    </p>
+                    <p className="mt-1 text-lg font-medium text-ink tabular-nums">{c.active_campaigns}</p>
                     <p className="text-xs text-muted">Campanhas</p>
                   </div>
                   <div>
@@ -181,7 +190,17 @@ export default function ClientsPage() {
                   onClick={() => setSelectedClientId(c.id)}
                   className="text-xs font-semibold text-accent hover:text-accent"
                 >
-                  Ver painel →
+                  Hoje
+                </Link>
+                <button className="text-xs font-semibold" onClick={() => openClient(c)}>
+                  Editar
+                </button>
+                <Link
+                  className="text-xs font-semibold"
+                  onClick={() => setSelectedClientId(c.id)}
+                  href="/preferences"
+                >
+                  Preferências
                 </Link>
                 <button
                   onClick={() => handleDelete(c.id)}
@@ -199,7 +218,7 @@ export default function ClientsPage() {
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title="Novo cliente"
+        title={editing ? 'Editar cliente' : 'Novo cliente'}
         subtitle="Caixas, leads, descadastros e alertas ficam separados por cliente."
       >
         <form onSubmit={handleCreate} className="space-y-4">
@@ -296,7 +315,7 @@ export default function ClientsPage() {
               Cancelar
             </button>
             <button type="submit" disabled={saving} className="btn disabled:opacity-60">
-              {saving ? 'Salvando...' : 'Criar cliente'}
+              {saving ? 'Salvando...' : editing ? 'Salvar alterações' : 'Criar cliente'}
             </button>
           </div>
         </form>

@@ -5,8 +5,14 @@ import { handleApiError, requireSession } from '@/lib/auth';
 const createLeadSchema = z.object({
   clientId: z.string().min(1),
   email: z.string().email(),
+  createOnly: z.boolean().optional(),
   firstName: z.string().optional().nullable(),
   lastName: z.string().optional().nullable(),
+  companyId: z
+    .string()
+    .regex(/^\d{1,18}$/)
+    .optional(),
+  cnpj: z.string().max(20).optional(),
   company: z.string().optional().nullable(),
   roleTitle: z.string().optional().nullable(),
   website: z.string().optional().nullable(),
@@ -82,26 +88,46 @@ export async function POST(req: Request) {
   try {
     const session = await requireSession();
     const body = createLeadSchema.parse(await req.json());
-    const client = await query('select 1 from clients where organization_id=$1 and id=$2',
-      [session.organizationId, body.clientId]);
+    const client = await query('select 1 from clients where organization_id=$1 and id=$2', [
+      session.organizationId,
+      body.clientId,
+    ]);
     if (!client.rowCount) return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     const email = body.email.trim().toLowerCase();
-    const domain = extractDomainFromEmail(email);
-    const mx = await lookupMxProvider(domain);
-
+    const org = session.organizationId;
+    const blocked = await query(
+      'select 1 from suppression_list where organization_id=$1 and (client_id=$2 or client_id is null) and lower(email)=$3',
+      [org, body.clientId, email],
+    );
+    if (blocked.rowCount)
+      return Response.json({ error: 'Endereço bloqueado para este cliente.' }, { status: 409 });
+    let name = body.company?.trim() || null;
+    if (body.companyId) {
+      const company = await query<{ name: string }>(
+        'select name from companies where organization_id=$1 and client_id=$2 and id=$3',
+        [org, body.clientId, body.companyId],
+      );
+      if (!company.rowCount || body.cnpj)
+        return Response.json({ error: 'Confira a empresa e o cliente.' }, { status: 400 });
+      name = company.rows[0].name;
+    }
+    if (
+      body.cnpj &&
+      !(await query('select 1 where cnpj_root_if_valid($1) is not null', [body.cnpj])).rowCount
+    )
+      return Response.json({ error: 'Informe o CNPJ completo com dígitos válidos.' }, { status: 400 });
+    const mx =
+      process.env.DRY_RUN_MODE === 'true' ? null : await lookupMxProvider(extractDomainFromEmail(email));
     const res = await query(
       `insert into leads (
          organization_id, client_id, email, first_name, last_name, company, role_title, website, phone,
-         mx_host, mx_provider, validation_status, validation_provider, validated_at
-       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'native_dns', now())
+         mx_host, mx_provider, validation_status, validation_provider, validated_at, company_id, custom_vars
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, case when $13::text is null then null else now() end, $14, $15::jsonb)
        on conflict (organization_id, client_id, lower(email))
-       do update set
-         first_name = coalesce(excluded.first_name, leads.first_name),
-         last_name = coalesce(excluded.last_name, leads.last_name),
-         company = coalesce(excluded.company, leads.company),
-         mx_host = excluded.mx_host,
-         mx_provider = excluded.mx_provider,
-         updated_at = now()
+       do update set first_name=coalesce(excluded.first_name,leads.first_name),last_name=coalesce(excluded.last_name,leads.last_name),
+       company=coalesce(excluded.company,leads.company),mx_host=coalesce(excluded.mx_host,leads.mx_host),
+       mx_provider=case when excluded.mx_host is null then leads.mx_provider else excluded.mx_provider end,updated_at=now()
+       where not $16::boolean
        returning *`,
       [
         session.organizationId,
@@ -109,16 +135,25 @@ export async function POST(req: Request) {
         email,
         body.firstName?.trim() || null,
         body.lastName?.trim() || null,
-        body.company?.trim() || null,
+        name,
         body.roleTitle?.trim() || null,
         body.website?.trim() || null,
         body.phone?.trim() || null,
-        mx.mxHost,
-        mx.provider,
-        mx.mxHost ? 'pending' : 'invalid',
+        mx?.mxHost || null,
+        mx?.provider || 'unknown',
+        mx && !mx.mxHost ? 'invalid' : 'pending',
+        mx ? 'native_dns' : null,
+        body.companyId || null,
+        JSON.stringify({ cnpj: body.cnpj || undefined }),
+        Boolean(body.companyId || body.cnpj || body.createOnly),
       ],
     );
 
+    if (!res.rowCount)
+      return Response.json(
+        { error: 'Este endereço já está cadastrado no cliente. Confira o vínculo em Contatos.' },
+        { status: 409 },
+      );
     return Response.json({ lead: res.rows[0] }, { status: 201 });
   } catch (err) {
     if (err instanceof z.ZodError) {

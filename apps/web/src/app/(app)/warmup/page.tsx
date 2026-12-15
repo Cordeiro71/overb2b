@@ -1,10 +1,12 @@
 'use client';
+import { SendingNav } from '@/components/SectionNav';
 
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { Badge, Metric, MailboxStatusBadge } from '@/components/ui';
 
 interface WarmupData {
+  canManage: boolean;
   strategy: 'native_pool' | 'hybrid' | 'external_only';
   networkPool: {
     totalMailboxes: number;
@@ -53,14 +55,27 @@ export default function WarmupPage() {
   }, []);
 
   async function updateStrategy(strategy: WarmupData['strategy']) {
+    if (
+      !data ||
+      strategy === data.strategy ||
+      !window.confirm(
+        'Alterar a estratégia de toda a organização? ' +
+          data.mailboxes.filter((m) => m.warmup_enabled && m.warmup_mode === 'native').length +
+          ' caixas com aquecimento nativo configurado.',
+      )
+    )
+      return;
     setSaving(true);
     try {
-      await fetch('/api/warmup', {
+      const result = await fetch('/api/warmup', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ warmupStrategy: strategy }),
       });
+      if (!result.ok) throw Error();
       await load();
+    } catch {
+      window.alert('Não foi possível atualizar a estratégia.');
     } finally {
       setSaving(false);
     }
@@ -82,13 +97,14 @@ export default function WarmupPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="page-title">Warmup</h1>
-        <p className="text-sm text-muted">Acompanhe o aquecimento e ajuste o volume de cada caixa.</p>
+        <h1 className="page-title">Aquecimento</h1>
+        <p className="text-sm text-muted">Toda a organização · {data.mailboxes.length} caixas</p>
       </div>
+      <SendingNav />
 
       <div className="metrics warmup">
         <Metric
-          label="Caixas no pool"
+          label="Caixas na rede nativa"
           value={data.networkPool.totalMailboxes}
           sublabel={`${data.networkPool.seedMailboxes} contas semente dedicadas`}
         />
@@ -106,7 +122,7 @@ export default function WarmupPage() {
                 ? 'Pool Nativo 100%'
                 : 'Externo (API)'
           }
-          sublabel="Ajuste conforme o tamanho da base"
+          sublabel="Toda a organização"
           tone="success"
         />
       </div>
@@ -119,22 +135,22 @@ export default function WarmupPage() {
             {
               id: 'hybrid' as const,
               title: 'Híbrida',
-              desc: 'Permite combinar ponte externa (Instantly API) nas caixas críticas enquanto o pool nativo ganha volume.',
+              desc: 'Mantém o modo de cada caixa.',
             },
             {
               id: 'native_pool' as const,
               title: 'Pool nativo',
-              desc: 'Caixas de clientes/domínios diferentes trocam e-mails naturais e resgatam mensagens do Spam via IMAP.',
+              desc: 'Usa as caixas configuradas para aquecimento nativo.',
             },
             {
               id: 'external_only' as const,
               title: 'Externa',
-              desc: 'Desliga o disparo nativo de warmup e delega 100% para sua conta externa conectada.',
+              desc: 'Suspende o aquecimento nativo. Confira a conexão de cada caixa no Instantly.',
             },
           ].map((opt) => (
             <button
               key={opt.id}
-              disabled={saving}
+              disabled={saving || !data.canManage}
               aria-pressed={data.strategy === opt.id}
               onClick={() => updateStrategy(opt.id)}
               className={`border p-4 text-left transition ${
@@ -204,7 +220,14 @@ export default function WarmupPage() {
                     </td>
                     <td data-label="Warmup" className="px-5 py-3.5 text-right">
                       <button
-                        aria-pressed={m.warmup_enabled}
+                        disabled={
+                          m.warmup_mode === 'off' ||
+                          (data.strategy === 'external_only' && m.warmup_mode === 'native')
+                        }
+                        aria-pressed={
+                          m.warmup_enabled &&
+                          !(data.strategy === 'external_only' && m.warmup_mode === 'native')
+                        }
                         aria-label={`Warmup de ${m.email}`}
                         onClick={() => toggleMailboxWarmup(m.id, m.warmup_enabled)}
                         className={`px-3 py-2 text-xs font-semibold ${
@@ -213,7 +236,13 @@ export default function WarmupPage() {
                             : 'bg-soft text-muted hover:bg-line'
                         }`}
                       >
-                        {m.warmup_enabled ? 'Ligado' : 'Pausado'}
+                        {m.warmup_mode === 'off'
+                          ? 'Desativado'
+                          : data.strategy === 'external_only' && m.warmup_mode === 'native'
+                            ? 'Suspenso'
+                            : m.warmup_enabled
+                              ? 'Ligado'
+                              : 'Pausado'}
                       </button>
                     </td>
                   </tr>
@@ -252,11 +281,10 @@ export default function WarmupPage() {
                           : 'info'
                     }
                   >
-                    {l.status}
+                    {l.status === 'failed' ? 'Falhou' : l.status}
                   </Badge>
-                  <span className="text-muted">
-                    {new Date(l.created_at).toLocaleTimeString('pt-BR')}
-                  </span>
+                  {l.error_message && <span className="text-danger break-words">{l.error_message}</span>}
+                  <span className="text-muted">{new Date(l.created_at).toLocaleTimeString('pt-BR')}</span>
                 </div>
               </div>
             ))}

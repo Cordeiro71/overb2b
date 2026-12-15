@@ -3,16 +3,13 @@ import { query } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
 
 const patchSchema = z.object({
-  status: z.enum(['draft', 'active', 'paused', 'completed']).optional(),
+  status: z.enum(['draft', 'paused', 'completed']).optional(),
   mxRoutingEnabled: z.boolean().optional(),
   plainTextOnly: z.boolean().optional(),
   name: z.string().min(2).optional(),
 });
 
-export async function GET(
-  _req: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const session = await requireSession();
     const { id } = await context.params;
@@ -49,10 +46,7 @@ export async function GET(
   }
 }
 
-export async function PATCH(
-  req: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const session = await requireSession();
     const { id } = await context.params;
@@ -89,17 +83,14 @@ export async function PATCH(
   }
 }
 
-export async function DELETE(
-  _req: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const session = await requireSession();
     const { id } = await context.params;
-    const res = await query(
-      `delete from campaigns where id = $1 and organization_id = $2 returning id`,
-      [id, session.organizationId],
-    );
+    const res = await query(`delete from campaigns where id = $1 and organization_id = $2 returning id`, [
+      id,
+      session.organizationId,
+    ]);
     if (res.rows.length === 0) {
       return Response.json({ error: 'Campanha não encontrada.' }, { status: 404 });
     }

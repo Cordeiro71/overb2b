@@ -1,4 +1,5 @@
 'use client';
+import { SendingNav } from '@/components/SectionNav';
 
 import React, { useEffect, useState, useCallback } from 'react';
 import {
@@ -13,7 +14,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
-import { Badge, MailboxStatusBadge, Modal, MxBadge } from '@/components/ui';
+import { MailboxStatusBadge, Modal, MxBadge } from '@/components/ui';
 
 interface MailboxRow {
   id: string;
@@ -110,6 +111,7 @@ export default function MailboxesPage() {
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Connect form
+  const [manualProvider, override] = useState(false);
   const [form, setForm] = useState({
     clientId: selectedClientId,
     email: '',
@@ -186,15 +188,27 @@ export default function MailboxesPage() {
           username: form.username || form.email,
         }),
       });
-      const data = (await res.json()) as { error?: string; dnsReport?: { score: number } };
+      const data = (await res.json()) as {
+        externalWarmupNote?: string;
+        externalWarmupFailed?: boolean;
+        mailbox?: { id: string };
+        error?: string;
+        dnsReport?: { score: number };
+      };
       if (!res.ok) {
         setToast({ type: 'err', text: data.error || 'Erro ao conectar caixa' });
         return;
       }
       setConnectOpen(false);
+      setForm((f) => ({ ...f, password: '' }));
+      const connection = data.mailbox
+        ? await fetch('/api/mailboxes/' + data.mailbox.id + '/test', { method: 'POST' })
+            .then(async (r) => r.ok && (await r.json()).ok)
+            .catch(() => false)
+        : false;
       setToast({
-        type: 'ok',
-        text: `Caixa conectada e auditada! Score DNS inicial: ${data.dnsReport?.score ?? 0}/100.`,
+        type: data.externalWarmupFailed || !connection ? 'err' : 'ok',
+        text: `Caixa cadastrada · DNS ${data.dnsReport?.score ?? 0}/100. ${connection ? 'Envio autenticado.' : 'Não foi possível autenticar o envio. Confira as credenciais.'} ${data.externalWarmupNote || ''}`,
       });
     } catch {
       setToast({
@@ -214,6 +228,18 @@ export default function MailboxesPage() {
     if (submitting) return;
     setSubmitting(true);
     try {
+      if (
+        !confirm(
+          'Provisionar ' +
+            provForm.count +
+            ' caixas em ' +
+            provForm.domain +
+            ' para ' +
+            (clients.find((c) => c.id === selectedClientId)?.name || 'uso compartilhado na organização') +
+            '? O fornecedor poderá cobrar pela criação.',
+        )
+      )
+        return;
       const res = await fetch('/api/mailboxes/provision', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -296,7 +322,6 @@ export default function MailboxesPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="page-title">Caixas de e-mail</h1>
-          <p className="text-sm text-muted">Gerencie conexões, limites de envio e registros DNS.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -322,6 +347,7 @@ export default function MailboxesPage() {
           </button>
         </div>
       </div>
+      <SendingNav />
 
       {toast && (
         <div
@@ -490,7 +516,10 @@ export default function MailboxesPage() {
       {/* Connect SMTP/IMAP Modal */}
       <Modal
         open={connectOpen}
-        onClose={() => setConnectOpen(false)}
+        onClose={() => {
+          setConnectOpen(false);
+          setForm((f) => ({ ...f, password: '' }));
+        }}
         title="Conectar caixa de e-mail"
         subtitle="Credenciais criptografadas em AES-256-GCM. DNS auditado automaticamente ao salvar."
         maxWidth="max-w-2xl"
@@ -501,7 +530,10 @@ export default function MailboxesPage() {
             <button
               key={k}
               type="button"
-              onClick={() => applyPreset(k)}
+              onClick={() => {
+                override(true);
+                applyPreset(k);
+              }}
               className="border border-line bg-canvas px-2.5 py-1 text-xs font-semibold text-copy hover:border-rule hover:bg-soft"
             >
               {k === 'google'
@@ -557,6 +589,13 @@ export default function MailboxesPage() {
               </label>
               <input
                 id="e-mail"
+                onBlur={(e) => {
+                  if (manualProvider) return;
+                  const host = e.target.value.toLowerCase().split('@')[1];
+                  if (['gmail.com', 'googlemail.com'].includes(host)) applyPreset('google');
+                  if (['outlook.com', 'hotmail.com', 'live.com', 'outlook.com.br'].includes(host))
+                    applyPreset('microsoft');
+                }}
                 type="email"
                 required
                 value={form.email}
@@ -584,62 +623,66 @@ export default function MailboxesPage() {
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-4">
-            <div className="sm:col-span-3">
-              <label htmlFor="host-smtp" className="mb-1 block text-xs font-semibold text-copy">
-                Host SMTP
-              </label>
-              <input
-                id="host-smtp"
-                required
-                value={form.smtpHost}
-                onChange={(e) => setForm({ ...form, smtpHost: e.target.value })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
+          <details>
+            <summary className="cursor-pointer text-sm">
+              Servidores de envio e leitura · {form.smtpHost}
+            </summary>
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div className="sm:col-span-3">
+                <label htmlFor="host-smtp" className="mb-1 block text-xs font-semibold text-copy">
+                  Host SMTP
+                </label>
+                <input
+                  id="host-smtp"
+                  required
+                  value={form.smtpHost}
+                  onChange={(e) => setForm({ ...form, smtpHost: e.target.value })}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="porta-smtp" className="mb-1 block text-xs font-semibold text-copy">
+                  Porta SMTP
+                </label>
+                <input
+                  id="porta-smtp"
+                  type="number"
+                  required
+                  value={form.smtpPort}
+                  onChange={(e) => setForm({ ...form, smtpPort: Number(e.target.value) })}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
             </div>
-            <div>
-              <label htmlFor="porta-smtp" className="mb-1 block text-xs font-semibold text-copy">
-                Porta SMTP
-              </label>
-              <input
-                id="porta-smtp"
-                type="number"
-                required
-                value={form.smtpPort}
-                onChange={(e) => setForm({ ...form, smtpPort: Number(e.target.value) })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
 
-          <div className="grid gap-3 sm:grid-cols-4">
-            <div className="sm:col-span-3">
-              <label htmlFor="host-imap" className="mb-1 block text-xs font-semibold text-copy">
-                Host IMAP
-              </label>
-              <input
-                id="host-imap"
-                required
-                value={form.imapHost}
-                onChange={(e) => setForm({ ...form, imapHost: e.target.value })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
+            <div className="grid gap-3 sm:grid-cols-4">
+              <div className="sm:col-span-3">
+                <label htmlFor="host-imap" className="mb-1 block text-xs font-semibold text-copy">
+                  Host IMAP
+                </label>
+                <input
+                  id="host-imap"
+                  required
+                  value={form.imapHost}
+                  onChange={(e) => setForm({ ...form, imapHost: e.target.value })}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label htmlFor="porta-imap" className="mb-1 block text-xs font-semibold text-copy">
+                  Porta IMAP
+                </label>
+                <input
+                  id="porta-imap"
+                  type="number"
+                  required
+                  value={form.imapPort}
+                  onChange={(e) => setForm({ ...form, imapPort: Number(e.target.value) })}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
             </div>
-            <div>
-              <label htmlFor="porta-imap" className="mb-1 block text-xs font-semibold text-copy">
-                Porta IMAP
-              </label>
-              <input
-                id="porta-imap"
-                type="number"
-                required
-                value={form.imapPort}
-                onChange={(e) => setForm({ ...form, imapPort: Number(e.target.value) })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
+          </details>
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
               <label htmlFor="limite-diario-cold" className="mb-1 block text-xs font-semibold text-copy">
@@ -657,7 +700,7 @@ export default function MailboxesPage() {
             </div>
             <div>
               <label htmlFor="modo-de-warmup" className="mb-1 block text-xs font-semibold text-copy">
-                Modo de warmup
+                Aquecimento
               </label>
               <select
                 id="modo-de-warmup"
@@ -666,7 +709,7 @@ export default function MailboxesPage() {
                 className="w-full border border-rule px-3 py-2 text-sm"
               >
                 <option value="native">Pool Nativo OverB2B</option>
-                <option value="external">Ponte Externa (Instantly API)</option>
+                <option value="external">Externo · Instantly</option>
                 <option value="off">Desativado</option>
               </select>
             </div>

@@ -67,7 +67,7 @@ export function createDefaultNode(
       return {
         ...base,
         type,
-        name: 'Teste A/B',
+        name: 'Dividir tráfego',
         data: {
           percentA: 50,
           labelA: 'Oferta A',
@@ -155,7 +155,7 @@ export const NODE_TYPE_LABEL: Record<AutomationNodeType, string> = {
   send_email: 'Cold Email',
   wait: 'Aguardar',
   condition: 'Condição Se/Senão',
-  split: 'Teste A/B',
+  split: 'Dividir tráfego',
   update_lead: 'Atualizar Lead',
   webhook: 'Webhook / CRM',
   exit: 'Fim / Meta',
@@ -244,10 +244,7 @@ export function visibleHandlesForNode(node: AutomationNode): readonly string[] {
   return AUTOMATION_NODE_HANDLES[node.type];
 }
 
-export function issueLabelPT(
-  issue: AutomationIssue,
-  nodeName: (id: string) => string,
-): string {
+export function issueLabelPT(issue: AutomationIssue, nodeName: (id: string) => string): string {
   const target = issue.nodeId ? `"${nodeName(issue.nodeId)}"` : 'fluxo';
   switch (issue.code) {
     case 'no_trigger':

@@ -4,9 +4,17 @@ import { field, form, Save, link } from './common';
 type Connection = { id: string; label: string };
 type Origin = { id: string; name: string };
 type Listing = { choices: Origin[] | null; connections: Connection[] };
-export default function Connections({ client, destination }: { client: string; destination: string }) {
-  const [provider, pick] = useState(
-    () => new URLSearchParams(window.location.search).get('connect') || 'overintel',
+export default function Connections({
+  client,
+  destination,
+  initial,
+}: {
+  client: string;
+  destination: string;
+  initial: string;
+}) {
+  const [provider, pick] = useState(() =>
+    ['leadcore', 'overdata'].includes(initial) ? initial : 'overintel',
   );
   return (
     <section className="space-y-4">

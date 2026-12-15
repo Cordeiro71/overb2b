@@ -18,7 +18,7 @@ export async function syncMailboxToInstantlyWarmup(
   if (!token) {
     return {
       synced: false,
-      detail: 'INSTANTLY_API_KEY não configurada — usando pool nativo do OverB2B.',
+      detail: 'Aquecimento externo indisponível. Configure a chave do Instantly em Organização.',
     };
   }
 

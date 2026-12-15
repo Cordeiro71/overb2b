@@ -91,6 +91,7 @@ function Simulator({ client }: { client: string }) {
 }
 function Lab({ client, campaign }: { client: string; campaign: string }) {
   const { data: s, status, reload } = useLoad<Study>(client, 'study&campaign=' + campaign);
+  const [advanced, expand] = useState(false);
   const [tab, set] = useState('Meta');
   const [updated, show] = useState<Forecast>();
   const [alternate, compare] = useState(20);
@@ -114,7 +115,7 @@ function Lab({ client, campaign }: { client: string; campaign: string }) {
   return (
     <div className="text-sm mt-4 border-t border-rule pt-4 space-y-5">
       <div className="flex flex-wrap gap-5">
-        {['Meta', 'Laboratório', 'Simulador'].map((t) => (
+        {['Meta', 'Testar mensagem', 'Simulador'].map((t) => (
           <button
             className={
               tab === t ? 'text-ink font-semibold border-b-2 border-ink pb-1' : 'text-muted pb-1'
@@ -155,31 +156,41 @@ function Lab({ client, campaign }: { client: string; campaign: string }) {
               reload();
             }}
           >
+            <button
+              type="button"
+              className={link}
+              aria-expanded={advanced}
+              onClick={() => expand(!advanced)}
+            >
+              {advanced ? 'Ocultar premissas' : 'Revisar premissas da simulação'}
+            </button>
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 items-end">
-              {specs.map(([k, label]) => (
-                <label key={k}>
-                  {label}
-                  <input
-                    required
-                    className={field}
-                    type="number"
-                    min={
-                      ['slots', 'maxAcquisition', 'close', 'effort'].includes(k)
-                        ? 0
-                        : label.includes('%')
-                          ? 0.01
-                          : 1
-                    }
-                    max={label.includes('%') ? 100 : undefined}
-                    step={label.includes('%') || label.includes('R$') || k === 'messages' ? '.01' : 1}
-                    value={Number.isNaN(values[k]) ? '' : values[k]}
-                    onChange={(e) => {
-                      save({ ...values, [k]: e.target.valueAsNumber });
-                      show(undefined);
-                    }}
-                  />
-                </label>
-              ))}
+              {specs
+                .filter(([k]) => advanced || k === 'target' || k === 'days')
+                .map(([k, label]) => (
+                  <label key={k}>
+                    {label}
+                    <input
+                      required
+                      className={field}
+                      type="number"
+                      min={
+                        ['slots', 'maxAcquisition', 'close', 'effort'].includes(k)
+                          ? 0
+                          : label.includes('%')
+                            ? 0.01
+                            : 1
+                      }
+                      max={label.includes('%') ? 100 : undefined}
+                      step={label.includes('%') || label.includes('R$') || k === 'messages' ? '.01' : 1}
+                      value={Number.isNaN(values[k]) ? '' : values[k]}
+                      onChange={(e) => {
+                        save({ ...values, [k]: e.target.valueAsNumber });
+                        show(undefined);
+                      }}
+                    />
+                  </label>
+                ))}
             </div>
           </Save>
           {result && (

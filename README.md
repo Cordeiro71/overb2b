@@ -4,7 +4,7 @@
 
 ## Piloto comercial V2
 
-Consulte a [fundação](docs/fundacao-v2.md), a [recuperação dos últimos 90 dias](docs/recuperacao-v2.md) e o [guia de Radar, metas, resultados e conexões](docs/comercial-v2.md).
+Consulte o [mapa de navegação e ativação de campanhas](docs/organizacao-v2.md), a [fundação](docs/fundacao-v2.md), a [recuperação dos últimos 90 dias](docs/recuperacao-v2.md) e o [guia de Radar, metas, resultados e conexões](docs/comercial-v2.md).
 
 ## Recursos incluídos
 

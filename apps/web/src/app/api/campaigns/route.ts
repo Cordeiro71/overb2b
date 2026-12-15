@@ -5,8 +5,8 @@ import { handleApiError, requireSession } from '@/lib/auth';
 const stepSchema = z.object({
   stepOrder: z.coerce.number().int().min(1),
   delayDays: z.coerce.number().int().min(0).default(0),
-  subjectTemplate: z.string().min(1, 'Informe o assunto do passo'),
-  bodyTemplate: z.string().min(5, 'Informe o corpo do e-mail'),
+  subjectTemplate: z.string().trim().min(1, 'Informe o assunto do passo'),
+  bodyTemplate: z.string().trim().min(5, 'Informe o corpo do e-mail'),
   isReplyInThread: z.boolean().default(true),
 });
 
@@ -25,8 +25,15 @@ const createCampaignSchema = z.object({
   sendDays: z.array(z.number().int().min(1).max(7)).default([1, 2, 3, 4, 5]),
   mailboxIds: z.array(z.string()).default([]),
   steps: z.array(stepSchema).min(1, 'Adicione pelo menos 1 passo na cadência'),
-  autoEnrollValidLeads: z.boolean().default(true),
-  activateImmediately: z.boolean().default(false),
+  autoEnrollValidLeads: z.literal(false).optional(),
+  activateImmediately: z.literal(false).optional(),
+  goal: z
+    .object({
+      target: z.number().int().min(1).max(999),
+      days: z.number().int().min(1).max(365),
+      positive: z.number().min(0.01).max(100),
+    })
+    .optional(),
 });
 
 export async function GET(req: Request) {
@@ -70,10 +77,24 @@ export async function POST(req: Request) {
     const session = await requireSession();
     const body = createCampaignSchema.parse(await req.json());
 
-    const client = await query('select 1 from clients where id=$1 and organization_id=$2',
-      [body.clientId, session.organizationId]);
+    const client = await query(
+      "select 1 from clients where id=$1 and organization_id=$2 and status='active'",
+      [body.clientId, session.organizationId],
+    );
     if (!client.rowCount) return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
+    if (
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.sendWindowStart) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.sendWindowEnd) ||
+      body.sendWindowStart >= body.sendWindowEnd ||
+      body.minDelayMinutes > body.maxDelayMinutes
+    )
+      return Response.json({ error: 'Confira os intervalos e a janela de envio.' }, { status: 400 });
     const result = await withTransaction(async (tx) => {
+      const allowed = await tx.query(
+        "select id from mailboxes where id=any($1::bigint[]) and organization_id=$2 and (client_id=$3 or client_id is null) and status in ('ready','active') for share",
+        [body.mailboxIds, session.organizationId, body.clientId],
+      );
+      if (allowed.rowCount !== body.mailboxIds.length) return null;
       const campRes = await tx.query<{ id: string }>(
         `insert into campaigns (
            organization_id, client_id, name, status,
@@ -85,7 +106,7 @@ export async function POST(req: Request) {
           session.organizationId,
           body.clientId,
           body.name.trim(),
-          body.activateImmediately ? 'active' : 'draft',
+          'draft',
           body.mxRoutingEnabled,
           body.plainTextOnly,
           body.stopOnReply,
@@ -124,23 +145,30 @@ export async function POST(req: Request) {
         );
       }
 
-      let enrolledCount = 0;
-      if (body.autoEnrollValidLeads) {
-        const enrollRes = await tx.query(
-          `insert into campaign_leads (campaign_id, lead_id, current_step, status, next_send_at)
-           select $1, l.id, 1, 'queued', now()
-           from outreach_eligible l
-           where l.organization_id = $2
-             and l.client_id = $3
-           on conflict (campaign_id, lead_id) do nothing`,
-          [campaignId, session.organizationId, body.clientId],
+      if (body.goal) {
+        const values = {
+          ...body.goal,
+          qualified: 75,
+          booking: 50,
+          messages: 2.5,
+          daily: 25,
+          slots: 0,
+          maxAcquisition: 0,
+          close: 0,
+          effort: 0,
+        };
+        await tx.query(
+          'insert into commercial_plans(organization_id,client_id,campaign_id,assumptions) values($1,$2,$3,$4)',
+          [session.organizationId, body.clientId, campaignId, values],
         );
-        enrolledCount = enrollRes.rowCount || 0;
       }
-
-      return { campaignId, enrolledCount };
+      return { campaignId, enrolledCount: 0 };
     });
-
+    if (!result)
+      return Response.json(
+        { error: 'Uma caixa não está disponível para este cliente. Revise os remetentes.' },
+        { status: 409 },
+      );
     return Response.json(result, { status: 201 });
   } catch (err) {
     if (err instanceof z.ZodError) {

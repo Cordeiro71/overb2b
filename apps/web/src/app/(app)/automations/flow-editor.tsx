@@ -288,9 +288,7 @@ function EditorInner({ id }: { id: string }) {
     [def.nodes],
   );
 
-  const selectedNode = selectedNodeId
-    ? nodes.find((n) => n.id === selectedNodeId)?.data.node
-    : undefined;
+  const selectedNode = selectedNodeId ? nodes.find((n) => n.id === selectedNodeId)?.data.node : undefined;
 
   const onConnect = useCallback(
     (c: Connection) => {
@@ -410,7 +408,11 @@ function EditorInner({ id }: { id: string }) {
           automation: { ...payload.automation, version: data.automation.version, name: settings.name },
         });
       }
-      setToast({ type: 'ok', text: 'Fluxo salvo com sucesso!' });
+      setToast({ type: 'ok', text: 'Fluxo salvo.' });
+      return true;
+    } catch {
+      setToast({ type: 'err', text: 'Falha ao salvar o fluxo. Confira a conexão.' });
+      return false;
     } finally {
       setSaving(false);
     }
@@ -432,8 +434,19 @@ function EditorInner({ id }: { id: string }) {
     if (!payload) return;
     const next = payload.automation.status === 'active' ? 'paused' : 'active';
     if (next === 'active' && dirty) {
-      await handleSave();
+      if (!(await handleSave())) return;
     }
+    if (
+      next === 'active' &&
+      !confirm(
+        'Ativar ' +
+          settings.name +
+          ' para ' +
+          payload.automation.client_name +
+          '? Os contatos inscritos poderão receber mensagens.',
+      )
+    )
+      return;
     setStatusBusy(true);
     setToast(null);
     try {
@@ -453,7 +466,7 @@ function EditorInner({ id }: { id: string }) {
       });
       setToast({
         type: 'ok',
-        text: next === 'active' ? 'Fluxo ativado! O Worker já está monitorando.' : 'Fluxo pausado.',
+        text: next === 'active' ? 'Fluxo ativado.' : 'Fluxo pausado.',
       });
     } finally {
       setStatusBusy(false);
@@ -461,6 +474,17 @@ function EditorInner({ id }: { id: string }) {
   }
 
   async function handleEnrollLeads() {
+    if (
+      !payload ||
+      !confirm(
+        'Inscrever até 200 contatos elegíveis de ' +
+          payload.automation.client_name +
+          ' no fluxo ' +
+          payload.automation.name +
+          '? Se estiver ativo, o envio poderá começar.',
+      )
+    )
+      return;
     setEnrolling(true);
     setToast(null);
     try {
@@ -535,7 +559,7 @@ function EditorInner({ id }: { id: string }) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={enrolling}
+            disabled={enrolling || dirty || saving}
             onClick={handleEnrollLeads}
             className="inline-flex items-center gap-1.5 border border-line bg-white px-3 py-2 text-xs font-semibold text-copy hover:bg-canvas disabled:opacity-60"
           >

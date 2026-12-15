@@ -72,10 +72,16 @@ export async function POST(req: Request) {
   try {
     const session = await requireSession();
     const body = createMailboxSchema.parse(await req.json());
-    if (body.clientId && !(await query(
-      'select 1 from clients where id=$1 and organization_id=$2',
-      [body.clientId, session.organizationId],
-    )).rowCount) return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
+    if (
+      body.clientId &&
+      !(
+        await query('select 1 from clients where id=$1 and organization_id=$2', [
+          body.clientId,
+          session.organizationId,
+        ])
+      ).rowCount
+    )
+      return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     const email = body.email.trim().toLowerCase();
     const domain = extractDomainFromEmail(email);
 
@@ -99,7 +105,8 @@ export async function POST(req: Request) {
       password: body.password,
     };
 
-    const initialStatus = body.skipWarmupLock || !body.warmupEnabled ? 'ready' : 'warming';
+    const enabled = body.warmupEnabled && body.warmupMode !== 'off';
+    const initialStatus = body.skipWarmupLock || !enabled ? 'ready' : 'warming';
 
     const inserted = await query(
       `insert into mailboxes (
@@ -124,7 +131,7 @@ export async function POST(req: Request) {
         encryptJson(credentials),
         body.dailyLimit,
         initialStatus,
-        body.warmupEnabled,
+        enabled,
         body.warmupMode,
         body.warmupDailyTarget,
         body.warmupRampPerDay,
@@ -134,6 +141,7 @@ export async function POST(req: Request) {
       ],
     );
 
+    let externalWarmupFailed = false;
     let externalWarmupNote: string | null = null;
     if (body.warmupEnabled && body.warmupMode === 'external') {
       const settings = await getOrgSettings(session.organizationId);
@@ -149,9 +157,11 @@ export async function POST(req: Request) {
           },
           settings.instantlyApiKey,
         );
+        externalWarmupFailed = !sync.synced;
         externalWarmupNote = sync.detail;
-      } catch (e) {
-        externalWarmupNote = e instanceof Error ? e.message : 'Falha na ponte externa de warmup';
+      } catch {
+        externalWarmupFailed = true;
+        externalWarmupNote = 'Aquecimento externo sem confirmação. Confira a conexão com o Instantly.';
       }
     }
 
@@ -160,6 +170,7 @@ export async function POST(req: Request) {
         mailbox: inserted.rows[0],
         dnsReport,
         externalWarmupNote,
+        externalWarmupFailed,
       },
       { status: 201 },
     );

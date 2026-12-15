@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Plus, Upload } from 'lucide-react';
+import { ArrowUpRight, Plus } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { AiCategoryBadge, Metric } from '@/components/ui';
 
@@ -86,7 +86,7 @@ function Volume({ points }: { points: DashboardData['chart'] }) {
     ? last
       ? `${points[0].stat_date} a ${points[last].stat_date}`
       : points[0].stat_date
-    : 'Últimos 14 dias';
+    : 'Sem dados no período';
   const focus = active === null ? undefined : points[active];
   return (
     <section className="volume">
@@ -128,7 +128,7 @@ function Volume({ points }: { points: DashboardData['chart'] }) {
               <button
                 className="sample"
                 style={{ left: x(i) + '%', width: 100 / Math.max(1, span) + '%' }}
-                aria-label={`${p.stat_date}, ${p.emails_sent} envios, ${p.warmup_sent} de warmup, ${p.replies_received} respostas, ${p.bounces} bounces`}
+                aria-label={`${p.stat_date}, ${p.emails_sent} envios, ${p.warmup_sent} de aquecimento, ${p.replies_received} respostas, ${p.bounces} bounces`}
                 onFocus={() => setActive(i)}
                 onBlur={() => setActive(null)}
                 onPointerEnter={() => setActive(i)}
@@ -141,10 +141,7 @@ function Volume({ points }: { points: DashboardData['chart'] }) {
                 <i style={{ top: y(p.emails_sent) + '%' }} />
               </button>
               {labelVisible(i, 8) && (
-                <span
-                  className={labelVisible(i, 4) ? 'date' : 'date extra'}
-                  style={{ left: x(i) + '%' }}
-                >
+                <span className={labelVisible(i, 4) ? 'date' : 'date extra'} style={{ left: x(i) + '%' }}>
                   {p.stat_date}
                 </span>
               )}
@@ -175,7 +172,7 @@ function Volume({ points }: { points: DashboardData['chart'] }) {
   );
 }
 
-export default function DashboardPage() {
+export default function DashboardPage({ sending, days }: { sending: boolean; days: number }) {
   const { selectedClientId } = useClientScope();
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState(false);
@@ -185,7 +182,7 @@ export default function DashboardPage() {
     const controller = new AbortController();
     setData(null);
     setError(false);
-    const qs = selectedClientId ? `?clientId=${selectedClientId}` : '';
+    const qs = `?days=${days}&clientId=${selectedClientId}`;
     fetch(`/api/dashboard${qs}`, { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error();
@@ -198,7 +195,7 @@ export default function DashboardPage() {
         if (!controller.signal.aborted) setError(true);
       });
     return () => controller.abort();
-  }, [selectedClientId, attempt]);
+  }, [selectedClientId, attempt, days]);
 
   if (error)
     return (
@@ -226,9 +223,8 @@ export default function DashboardPage() {
     <div className="dashboard">
       <div className="flex flex-wrap items-center justify-between gap-5">
         <div>
-          <h1 className="page-title">Indicadores</h1>
           <p className="text-sm text-muted">
-            Últimos 30 dias
+            {selectedClientId ? null : 'Carteira'}
             {!selectedClientId && (
               <>
                 {' '}
@@ -239,21 +235,13 @@ export default function DashboardPage() {
             )}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Link className="btn secondary" href="/leads?import=1">
-            <Upload /> Importar leads
-          </Link>
-          <Link className="btn" href="/automations?new=1">
-            <Plus /> Novo fluxo
-          </Link>
-        </div>
       </div>
 
-      <section className="metrics" aria-label="Indicadores dos últimos 30 dias">
+      <section className="metrics" aria-label={`Indicadores dos últimos ${days} dias`}>
         <Metric
           label="E-mails enviados"
           value={number.format(kpis.sent30d)}
-          sublabel={`+${number.format(kpis.warmup30d)} de warmup`}
+          sublabel={`+${number.format(kpis.warmup30d)} de aquecimento`}
         />
         <Metric
           label="Taxa de resposta"
@@ -262,7 +250,7 @@ export default function DashboardPage() {
           sublabel={`${kpis.replies30d} ${kpis.replies30d === 1 ? 'resposta' : 'respostas'} · ${kpis.interested30d} ${kpis.interested30d === 1 ? 'interessado' : 'interessados'}`}
         />
         <Metric
-          label="Taxa de bounce"
+          label="Taxa de devolução"
           value={number.format(kpis.bounceRate) + '%'}
           tone={kpis.bounceRate >= 2 ? 'danger' : 'default'}
           sublabel={`${kpis.bounces30d} ${kpis.bounces30d === 1 ? 'devolução' : 'devoluções'} · limite de 2%`}
@@ -275,78 +263,84 @@ export default function DashboardPage() {
               <span> / {boxes.total}</span>
             </>
           }
-          sublabel={`${boxes.warming} em warmup · DNS ${boxes.total ? boxes.avgDnsScore + '/100' : '—'}`}
+          sublabel={`${boxes.warming} em aquecimento · DNS ${boxes.total ? boxes.avgDnsScore + '/100' : '—'}`}
         />
       </section>
 
-      <div className="report">
-        <Volume points={data.chart} />
-        <section className="providers">
-          <h2 className="section-title">Distribuição MX</h2>
-          <p className="text-muted text-xs mt-1">{number.format(total)} leads por provedor</p>
-          {mxBreakdown.map((item) => {
-            const pct = total ? (item.total / total) * 100 : 0;
-            return (
-              <div key={item.mx_provider} className="distribution">
-                <div>
-                  {providers[item.mx_provider] || item.mx_provider}
-                  <span className="ml-auto tabular-nums text-muted">{number.format(item.total)}</span>
-                  <span className="tabular-nums">{Math.round(pct)}%</span>
+      {sending && (
+        <div className="report">
+          <Volume points={data.chart} />
+          <section className="providers">
+            <h2 className="section-title">Provedores dos contatos</h2>
+            <p className="text-muted text-xs mt-1">{number.format(total)} leads por provedor</p>
+            {mxBreakdown.map((item) => {
+              const pct = total ? (item.total / total) * 100 : 0;
+              return (
+                <div key={item.mx_provider} className="distribution">
+                  <div>
+                    {providers[item.mx_provider] || item.mx_provider}
+                    <span className="ml-auto tabular-nums text-muted">{number.format(item.total)}</span>
+                    <span className="tabular-nums">{Math.round(pct)}%</span>
+                  </div>
+                  <div className="track">
+                    <div style={{ width: pct + '%' }} />
+                  </div>
                 </div>
-                <div className="track">
-                  <div style={{ width: pct + '%' }} />
-                </div>
-              </div>
-            );
-          })}
-          {!total && (
-            <p className="text-muted text-sm mt-6">
-              Importe leads para identificar seus provedores de e-mail.
+              );
+            })}
+            {!total && (
+              <p className="text-muted text-sm mt-6">
+                Importe leads para identificar seus provedores de e-mail.
+              </p>
+            )}
+            <Link href="/leads">
+              Ver contatos <ArrowUpRight size={15} />
+            </Link>
+          </section>
+        </div>
+      )}
+
+      {!sending && (
+        <section>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h2 className="section-title">Respostas de interesse</h2>
+            <Link href="/unibox">
+              Abrir conversas <ArrowUpRight size={15} />
+            </Link>
+          </div>
+          {!hotThreads.length && (
+            <p className="text-sm text-muted">
+              Quando um lead mostrar interesse ou pedir informações, a conversa aparecerá aqui.
             </p>
           )}
-          <Link href="/leads">
-            Ver leads <ArrowUpRight size={15} />
-          </Link>
+          {hotThreads.map((t) => (
+            <Link className="reply-row" key={t.id} href={`/unibox?threadId=${t.id}`}>
+              <div className="min-w-0">
+                <p className="truncate font-semibold">{t.contact_name || t.contact_email}</p>
+                <p className="text-xs text-muted truncate">{t.client_name}</p>
+              </div>
+              <p className="truncate text-copy">{t.ai_summary || t.subject}</p>
+              <AiCategoryBadge category={t.ai_category} />
+              <span>
+                Responder <ArrowUpRight size={15} />
+              </span>
+            </Link>
+          ))}
         </section>
-      </div>
-
-      <section>
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <h2 className="section-title">Respostas de interesse</h2>
-          <Link href="/unibox">
-            Abrir Unibox <ArrowUpRight size={15} />
+      )}
+      {sending && (
+        <div className="capacity">
+          <p>
+            Envios de hoje{' '}
+            <span className="tabular-nums">
+              {boxes.sentToday} / {boxes.dailyCapacity}
+            </span>
+          </p>
+          <Link href="/mailboxes?connect=1">
+            <Plus size={15} /> Conectar caixa
           </Link>
         </div>
-        {!hotThreads.length && (
-          <p className="text-sm text-muted">
-            Quando um lead mostrar interesse ou pedir informações, a conversa aparecerá aqui.
-          </p>
-        )}
-        {hotThreads.map((t) => (
-          <Link className="reply-row" key={t.id} href={`/unibox?threadId=${t.id}`}>
-            <div className="min-w-0">
-              <p className="truncate font-semibold">{t.contact_name || t.contact_email}</p>
-              <p className="text-xs text-muted truncate">{t.client_name}</p>
-            </div>
-            <p className="truncate text-copy">{t.ai_summary || t.subject}</p>
-            <AiCategoryBadge category={t.ai_category} />
-            <span>
-              Responder <ArrowUpRight size={15} />
-            </span>
-          </Link>
-        ))}
-      </section>
-      <div className="capacity">
-        <p>
-          Envios de hoje{' '}
-          <span className="tabular-nums">
-            {boxes.sentToday} / {boxes.dailyCapacity}
-          </span>
-        </p>
-        <Link href="/mailboxes?connect=1">
-          <Plus size={15} /> Conectar caixa
-        </Link>
-      </div>
+      )}
     </div>
   );
 }

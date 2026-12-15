@@ -1,3 +1,4 @@
+import { alreadyQualified, completeMeeting } from '@/lib/meetings';
 import { z } from 'zod';
 import {
   query,
@@ -14,7 +15,6 @@ import {
   encryptJson,
   plan,
   briefing,
-  eventKey,
 } from '@overb2b/core';
 import { requireSession, handleApiError } from '@/lib/auth';
 
@@ -385,7 +385,7 @@ export async function POST(req: Request) {
             rows: [thread],
           } = d.thread
             ? await tx.query(
-                `select t.id,t.campaign_id,l.company_id from threads t left join leads l on l.id=t.lead_id and l.client_id=t.client_id where t.organization_id=$1 and t.client_id=$2 and t.id=$3`,
+                `select t.id,t.campaign_id,l.company_id from threads t left join leads l on l.id=t.lead_id and l.client_id=t.client_id where t.organization_id=$1 and t.client_id=$2 and t.id=$3 for update of t`,
                 [org, client, d.thread],
               )
             : { rows: [] };
@@ -415,7 +415,12 @@ export async function POST(req: Request) {
             if (!profile || Number(m.spent) + d.cost > profile.budget)
               return fail('O custo excede o teto de 90 dias configurado para este cliente.');
           }
-          await tx.query(
+          if (d.kind === 'qualified') {
+            if (Date.parse(d.at) > Date.now()) return fail('A reunião ainda não aconteceu.');
+            if (await alreadyQualified(tx, org, client, d.at, d.thread, d.company || thread?.company_id))
+              return fail('Esta reunião já foi qualificada neste horário.', 409);
+          }
+          const added = await tx.query(
             `insert into commercial_events(organization_id,client_id,company_id,thread_id,actor_id,source,external_id,kind,evidence,occurred_at,offer,cost,value_cents,campaign_id,decision)
        values($1,$2,$3,$4,$5,'manual',$6,$7,$8,$9,$10,$11,$12,$13,'confirmed') on conflict do nothing`,
             [
@@ -434,6 +439,8 @@ export async function POST(req: Request) {
               thread?.campaign_id,
             ],
           );
+          if (added.rowCount && d.thread && d.kind === 'qualified')
+            await completeMeeting(tx, org, d.thread, d.at);
           break;
         }
         case 'useful': {

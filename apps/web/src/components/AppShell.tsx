@@ -10,7 +10,7 @@ import {
   PanelLeft,
   Building2,
   ArrowUpRight,
-  Flame,
+  ChartNoAxesColumn,
   Inbox,
   LayoutDashboard,
   LogOut,
@@ -20,7 +20,6 @@ import {
   Settings,
   ShieldCheck,
   Users,
-  Workflow,
 } from 'lucide-react';
 import { OverRoiAppSwitcher, type OverRoiApp } from '@overroi/id-sdk/react';
 import { Brand } from './Brand';
@@ -42,28 +41,25 @@ const groups = [
     title: 'Operação',
     items: [
       { href: '/dashboard', label: 'Hoje', icon: LayoutDashboard },
-      { href: '/unibox', label: 'Unibox', icon: Inbox },
-      { href: '/leads', label: 'Empresas', icon: Users },
+      { href: '/unibox', label: 'Conversas', icon: Inbox },
+      { href: '/companies', label: 'Empresas', icon: Users },
       { href: '/campaigns', label: 'Campanhas', icon: Send },
-      { href: '/automations', label: 'Fluxos', icon: Workflow },
+      { href: '/results', label: 'Resultados', icon: ChartNoAxesColumn },
     ],
   },
   {
-    title: 'Entregabilidade',
+    title: 'Administração',
     items: [
-      { href: '/mailboxes', label: 'Caixas de e-mail', icon: Mail },
-      { href: '/warmup', label: 'Warmup', icon: Flame },
-    ],
-  },
-  {
-    title: 'Gestão',
-    items: [
-      { href: '/clients', label: 'Clientes', icon: Building2 },
-      { href: '/settings', label: 'Configurações', icon: Settings },
+      { href: '/mailboxes', label: 'Envio', icon: Mail },
+      { href: '/settings', label: 'Organização', icon: Settings },
     ],
   },
 ];
-
+const sections: Record<string, string> = {
+  leads: '/companies',
+  automations: '/campaigns',
+  warmup: '/mailboxes',
+};
 export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
@@ -149,7 +145,13 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
                 key={href}
                 href={href}
                 onClick={close}
-                aria-current={pathname === href || pathname.startsWith(href + '/') ? 'page' : undefined}
+                aria-current={
+                  sections[pathname.split('/')[1]] === href ||
+                  pathname === href ||
+                  pathname.startsWith(href + '/')
+                    ? 'page'
+                    : undefined
+                }
               >
                 <Icon size={17} />
                 {label}
@@ -175,11 +177,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
           <div className="flex items-center gap-1">
             <strong className="truncate">{user.name}</strong>
             {user.linkedToOverRoi && (
-              <ShieldCheck
-                aria-label="OverRoi ID vinculado"
-                size={14}
-                className="shrink-0 text-accent"
-              />
+              <ShieldCheck aria-label="OverRoi ID vinculado" size={14} className="shrink-0 text-accent" />
             )}
           </div>
           <p className="truncate text-xs text-muted">{user.organizationName}</p>
@@ -229,7 +227,14 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
           <select
             aria-label="Filtrar por cliente"
             value={selectedClientId}
-            onChange={(e) => setSelectedClientId(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              if (v.startsWith('/')) {
+                router.push(v);
+                return;
+              }
+              setSelectedClientId(v);
+            }}
           >
             <option value="">Todos os clientes</option>
             {clients.map((c) => (
@@ -237,11 +242,16 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
                 {c.name}
               </option>
             ))}
+            <optgroup label="Gerenciar">
+              <option value="/clients">Carteira de clientes</option>
+              <option value="/preferences">Preferências e conexões</option>
+              <option value="/imports">Importações e histórico</option>
+            </optgroup>
           </select>
           <ChevronsUpDown size={14} />
         </label>
         <div className="ml-auto flex shrink-0 items-center gap-5">
-          <span className="worker" data-state={workerOnline}>
+          <Link href="/mailboxes" className="worker" data-state={workerOnline}>
             <span className="hidden sm:inline">Motor de envio</span>
             <span className="sm:hidden">Envio</span>
             {workerOnline === 'online'
@@ -251,7 +261,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
               : workerOnline === 'loading'
                 ? 'Verificando'
                 : 'Offline'}
-          </span>
+          </Link>
           {ecosystemApps.length > 0 && (
             <OverRoiAppSwitcher
               apps={ecosystemApps}

@@ -48,7 +48,7 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
        join mailboxes m on m.id = t.mailbox_id and m.organization_id=t.organization_id
          and (m.client_id is null or m.client_id=t.client_id)
        where t.id = $1 and t.organization_id = $2 and t.client_id is not null
-         and t.ai_category not in ('unsubscribe','bounce')
+         and t.ai_category not in ('unsubscribe','bounce','not_interested')
          and not exists (select 1 from suppression_list s where s.organization_id=t.organization_id
            and (s.client_id is null or s.client_id=t.client_id) and lower(s.email)=lower(t.contact_email)) for update of t`,
         [threadId, session.organizationId],

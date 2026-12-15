@@ -11,10 +11,9 @@ export async function GET() {
     const session = await requireSession();
 
     const [orgRes, mailboxesRes, logsRes, poolRes] = await Promise.all([
-      query<{ warmup_strategy: string }>(
-        `select warmup_strategy from organizations where id = $1`,
-        [session.organizationId],
-      ),
+      query<{ warmup_strategy: string }>(`select warmup_strategy from organizations where id = $1`, [
+        session.organizationId,
+      ]),
       query(
         `select
            m.id, m.email, m.domain, m.provider, m.mx_group, m.status,
@@ -46,11 +45,14 @@ export async function GET() {
            count(distinct domain)::text as unique_domains,
            count(*) filter (where is_seed_pool = true)::text as seed_mailboxes
          from mailboxes
-         where warmup_enabled = true and warmup_mode = 'native' and status not in ('error', 'disabled')`,
+         where organization_id=$1 and warmup_enabled and warmup_mode='native' and status in ('warming','ready','active')
+ and exists(select 1 from organizations where id=$1 and warmup_strategy<>'external_only' and coalesce(overroi_account_status,'active')<>'blocked')`,
+        [session.organizationId],
       ),
     ]);
 
     return Response.json({
+      canManage: session.role !== 'member',
       strategy: orgRes.rows[0]?.warmup_strategy || 'hybrid',
       mailboxes: mailboxesRes.rows,
       logs: logsRes.rows,
@@ -68,11 +70,16 @@ export async function GET() {
 export async function PATCH(req: Request) {
   try {
     const session = await requireSession();
+    if (session.role === 'member')
+      return Response.json(
+        { error: 'Somente administradores podem alterar a estratégia.' },
+        { status: 403 },
+      );
     const body = strategySchema.parse(await req.json());
-    await query(
-      `update organizations set warmup_strategy = $2, updated_at = now() where id = $1`,
-      [session.organizationId, body.warmupStrategy],
-    );
+    await query(`update organizations set warmup_strategy = $2, updated_at = now() where id = $1`, [
+      session.organizationId,
+      body.warmupStrategy,
+    ]);
     return Response.json({ strategy: body.warmupStrategy });
   } catch (err) {
     if (err instanceof z.ZodError) {

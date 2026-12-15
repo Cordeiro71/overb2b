@@ -26,6 +26,7 @@ import {
   campaignStudy,
   briefing,
 } from '@overb2b/core';
+import { nativePool } from '../dist/warmup-engine.js';
 import { reserveDispatch } from '../dist/dispatch.js';
 import { monitor, commercialTick } from '../dist/commercial.js';
 
@@ -121,6 +122,18 @@ test('commercial isolated PostgreSQL', { skip: !process.env.TEST_DATABASE_URL },
     org,
     client,
     encryptJson({}),
+  );
+  await t.test(
+    'organization strategy excludes native warmup without erasing mailbox preferences',
+    async () => {
+      await query("update mailboxes set warmup_enabled=true,warmup_mode='native' where id=$1", [mailbox]);
+      const eligible = async () => (await nativePool()).some((m) => m.id === mailbox);
+      assert.ok(await eligible());
+      await query("update organizations set warmup_strategy='external_only' where id=$1", [org]);
+      assert.equal(await eligible(), false);
+      await query("update organizations set warmup_strategy='hybrid' where id=$1", [org]);
+      assert.ok(await eligible());
+    },
   );
   const email = 'ana@company.example';
   const lead = await add(

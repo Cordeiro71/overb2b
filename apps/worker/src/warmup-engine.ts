@@ -1,9 +1,4 @@
-import {
-  decryptJson,
-  query,
-  resolveSpintax,
-  type MailboxCredentials,
-} from '@overb2b/core';
+import { decryptJson, query, resolveSpintax, type MailboxCredentials } from '@overb2b/core';
 import { sendPlainTextEmail } from './smtp-sender.js';
 
 /**
@@ -51,21 +46,24 @@ export function computeRampTarget(
   return Math.min(maxDailyTarget, daysElapsed * Math.max(1, rampPerDay));
 }
 
-export async function runWarmupTick(maxPairsPerTick = 8): Promise<number> {
+export async function nativePool() {
   const res = await query<WarmupMailbox>(
     `select m.id, m.organization_id, m.email, m.domain, m.display_name, m.credentials_enc,
             m.warmup_started_at, m.warmup_daily_target, m.warmup_ramp_per_day, m.warmup_sent_today
      from mailboxes m
      join organizations o on o.id = m.organization_id
      where m.warmup_enabled = true
-       and m.warmup_mode = 'native'
+       and m.warmup_mode = 'native' and o.warmup_strategy <> 'external_only'
        and m.status in ('warming', 'ready', 'active')
        and coalesce(o.overroi_account_status, 'active') <> 'blocked'
      order by m.warmup_sent_today asc, random()
      limit 60`,
   );
 
-  const pool = res.rows;
+  return res.rows;
+}
+export async function runWarmupTick(maxPairsPerTick = 8): Promise<number> {
+  const pool = await nativePool();
   if (pool.length < 2) {
     return 0;
   }
@@ -84,11 +82,10 @@ export async function runWarmupTick(maxPairsPerTick = 8): Promise<number> {
 
     // Prefer cross-domain and cross-organization recipients to avoid closed-loop clusters
     const crossOrgPeers = pool.filter(
-      (p) => p.id !== sender.id && p.domain !== sender.domain && p.organization_id !== sender.organization_id,
+      (p) =>
+        p.id !== sender.id && p.domain !== sender.domain && p.organization_id !== sender.organization_id,
     );
-    const crossDomainPeers = pool.filter(
-      (p) => p.id !== sender.id && p.domain !== sender.domain,
-    );
+    const crossDomainPeers = pool.filter((p) => p.id !== sender.id && p.domain !== sender.domain);
     const fallbackPeers = pool.filter((p) => p.id !== sender.id);
 
     const candidates =
@@ -101,12 +98,8 @@ export async function runWarmupTick(maxPairsPerTick = 8): Promise<number> {
     if (candidates.length === 0) continue;
     const recipient = candidates[Math.floor(Math.random() * candidates.length)];
 
-    const subject = resolveSpintax(
-      WARMUP_SUBJECTS[Math.floor(Math.random() * WARMUP_SUBJECTS.length)],
-    );
-    const bodyText = resolveSpintax(
-      WARMUP_BODIES[Math.floor(Math.random() * WARMUP_BODIES.length)],
-    );
+    const subject = resolveSpintax(WARMUP_SUBJECTS[Math.floor(Math.random() * WARMUP_SUBJECTS.length)]);
+    const bodyText = resolveSpintax(WARMUP_BODIES[Math.floor(Math.random() * WARMUP_BODIES.length)]);
 
     try {
       const credentials = decryptJson<MailboxCredentials>(sender.credentials_enc);

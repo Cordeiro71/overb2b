@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { previewSpintax } from '@/lib/preview';
-import { Eye, Sparkles, Trash2, Wand2 } from 'lucide-react';
+import { MessageEditor } from '@/components/MessageEditor';
+import { Sparkles, Trash2, Wand2 } from 'lucide-react';
 import type {
   AutomationNode,
   AutomationNodeOf,
@@ -86,13 +86,6 @@ function SendEmailInspector({
   const [tone, setTone] = useState<'direto' | 'consultivo' | 'executivo'>('direto');
   const [generating, setGenerating] = useState(false);
   const [aiError, setAiError] = useState('');
-  const [showPreview, setShowPreview] = useState(false);
-  const [previewTick, setPreviewTick] = useState(0);
-
-  function insertToken(token: string) {
-    set({ bodyText: `${d.bodyText}${d.bodyText.endsWith(' ') || !d.bodyText ? '' : ' '}${token}` });
-  }
-
   async function handleGenerateAi() {
     if (!offer.trim()) return;
     setGenerating(true);
@@ -131,7 +124,7 @@ function SendEmailInspector({
           className="flex w-full items-center justify-between text-xs font-semibold text-ink"
         >
           <span className="inline-flex items-center gap-1.5">
-            <Wand2 className="h-3.5 w-3.5" /> Escrever Copy com IA OverRoi (Spintax + Plain-Text)
+            <Wand2 className="h-3.5 w-3.5" /> Escrever com IA
           </span>
           <span>{aiOpen ? 'Fechar' : 'Abrir'}</span>
         </button>
@@ -192,87 +185,11 @@ function SendEmailInspector({
         )}
       </div>
 
-      <div>
-        <label htmlFor="assunto" className="mb-1 block text-xs font-semibold text-copy">
-          Assunto *
-        </label>
-        <input
-          id="assunto"
-          value={d.subject}
-          onChange={(e) => set({ subject: e.target.value })}
-          placeholder="{Dúvida rápida|Pergunta rápida} sobre {{company}}"
-          className="w-full border border-rule px-3 py-2 text-xs font-medium focus:border-accent"
-        />
-      </div>
-
-      <div>
-        <div className="mb-1 flex items-center justify-between">
-          <label htmlFor="corpo" className="text-xs font-semibold text-copy">
-            Corpo (Plain-Text) *
-          </label>
-          <button
-            type="button"
-            onClick={() => {
-              setShowPreview((v) => !v);
-              setPreviewTick((t) => t + 1);
-            }}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:underline"
-          >
-            <Eye className="h-3 w-3" /> {showPreview ? 'Ocultar prévia' : 'Ver prévia'}
-          </button>
-        </div>
-
-        {/* 1-click variable & Spintax insertion chips */}
-        <div className="mb-2 flex flex-wrap gap-1">
-          {[
-            { label: '+ Nome', token: '{{first_name|tudo bem}}' },
-            { label: '+ Empresa', token: '{{company|sua empresa}}' },
-            { label: '+ Cargo', token: '{{role}}' },
-            { label: '+ Spintax Olá', token: '{Olá|Oi|Bom dia}' },
-          ].map((chip) => (
-            <button
-              key={chip.label}
-              type="button"
-              onClick={() => insertToken(chip.token)}
-              className="border border-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-copy hover:border-rule hover:bg-soft"
-            >
-              {chip.label}
-            </button>
-          ))}
-        </div>
-
-        <textarea
-          id="corpo"
-          rows={7}
-          value={d.bodyText}
-          onChange={(e) => set({ bodyText: e.target.value })}
-          placeholder="Escreva um e-mail curto e natural (60 a 110 palavras)..."
-          className="w-full border border-rule p-2.5 text-xs leading-relaxed focus:border-accent"
-        />
-
-        {showPreview && (
-          <div key={previewTick} className="mt-2 border border-dashed border-rule bg-canvas p-3 text-xs">
-            <div className="mb-1 flex items-center justify-between">
-              <span className="font-semibold text-accent">Prévia do e-mail</span>
-              <button
-                type="button"
-                onClick={() => setPreviewTick((t) => t + 1)}
-                className="text-[11px] font-semibold text-accent hover:underline"
-              >
-                Sortear outra variação
-              </button>
-            </div>
-            <p className="font-semibold text-ink">
-              {d.isReplyInThread ? 'Re: ' : ''}
-              {previewSpintax(d.subject, previewTick)}
-            </p>
-            <pre className="mt-1.5 whitespace-pre-wrap font-sans text-copy">
-              {previewSpintax(d.bodyText, previewTick)}
-            </pre>
-          </div>
-        )}
-      </div>
-
+      <MessageEditor
+        subject={d.subject}
+        body={d.bodyText}
+        change={(subject, bodyText) => set({ subject, bodyText })}
+      />
       <div className="space-y-2 border border-line bg-canvas p-3 text-xs">
         <label className="flex items-center gap-2 font-medium text-copy">
           <input
@@ -310,7 +227,7 @@ function SendEmailInspector({
           }
           className="w-full border border-rule px-3 py-2 text-xs"
         >
-          <option value="auto">Automático (MX Routing / ESP Matching)</option>
+          <option value="auto">Automático pelo provedor</option>
           <option value="google">Forçar caixa Google Workspace</option>
           <option value="microsoft">Forçar caixa Microsoft 365</option>
           <option value="other">Forçar caixa SMTP Privado</option>
@@ -403,7 +320,9 @@ export function NodeInspector({
               <option value="lead_imported">Lead válido importado (automático no CSV)</option>
               <option value="manual_batch">Inscrição manual / em lote</option>
               <option value="mx_segment">Segmento por provedor MX</option>
-              <option value="schedule">Agendamento diário</option>
+              <option disabled value="schedule">
+                Agendamento diário (indisponível)
+              </option>
             </select>
           </div>
 
@@ -642,8 +561,7 @@ export function NodeInspector({
                       data: {
                         condition: {
                           ...node.data.condition,
-                          field: e.target.value as
-                            'role_title' | 'company' | 'website' | 'email' | 'tag',
+                          field: e.target.value as 'role_title' | 'company' | 'website' | 'email' | 'tag',
                         },
                       },
                     })
@@ -772,7 +690,7 @@ export function NodeInspector({
             >
               <option value="add_tag">Aplicar Tag / Estágio</option>
               <option value="set_custom_var">Definir Propriedade Customizada</option>
-              <option value="add_suppression">Mover para Lista de Supressão (Opt-out)</option>
+              <option value="add_suppression">Descadastrar contato</option>
             </select>
           </div>
           {node.data.action !== 'add_suppression' && (
@@ -914,7 +832,7 @@ export function FlowSettingsPanel({
             checked={settings.mxRoutingEnabled}
             onChange={(e) => onChange({ mxRoutingEnabled: e.target.checked })}
           />
-          MX Routing automático (ESP Matching)
+          Escolher caixa pelo provedor
         </label>
         <label className="flex items-center gap-2 font-medium text-copy">
           <input

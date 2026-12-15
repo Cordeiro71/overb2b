@@ -51,11 +51,19 @@ function Rate({
     </div>
   );
 }
-function EventsFile({ client, refresh }: { client: string; refresh: () => void }) {
+export function EventsFile({
+  client,
+  refresh,
+  file: input,
+}: {
+  client: string;
+  refresh: () => void;
+  file?: File;
+}) {
   type Batch = { added: number; known: number; cost: string; revenue: string };
   const [preview, set] = useState<Batch & { csv: string }>();
   return (
-    <details className="mt-4">
+    <details open className="mt-4">
       <summary className="cursor-pointer font-medium">Importar vendas, propostas, perdas e mídia</summary>
       <div className="mt-3 max-w-xl">
         {preview ? (
@@ -80,7 +88,7 @@ function EventsFile({ client, refresh }: { client: string; refresh: () => void }
           <Save
             label="Conferir eventos"
             submit={async (f) => {
-              const file = f.get('file') as File;
+              const file = input || (f.get('file') as File);
               if (file.size > 2000000) throw Error('O limite é de 2 MB.');
               const csv = await file.text();
               set({ ...(await request<Batch>(client, { action: 'outcomes', csv, apply: false })), csv });
@@ -100,157 +108,177 @@ function EventsFile({ client, refresh }: { client: string; refresh: () => void }
             >
               Baixar modelo CSV
             </a>
-            <input
-              type="file"
-              name="file"
-              aria-label="Arquivo de eventos"
-              required
-              accept=".csv"
-              className="w-full"
-            />
+            {!input && (
+              <input
+                type="file"
+                name="file"
+                aria-label="Arquivo de eventos"
+                required
+                accept=".csv"
+                className="w-full"
+              />
+            )}
           </Save>
         )}
       </div>
     </details>
   );
 }
-function Report({ client }: { client: string }) {
+function Report({ client, mode }: { client: string; mode: string }) {
   const { data: config } = useLoad<{ admin: boolean }>(client);
-  const { data: r, status, reload } = useLoad<Results>(client, 'results');
+  const { data: r, status } = useLoad<Results>(client, 'results');
   if (!r || status) return status;
   return (
     <div className="py-6 space-y-8 text-sm">
-      <div>
-        <h2 className="section-title">Recuperação em 90 dias</h2>
-        <p className="text-copy mt-2">
-          {r.total} sugestões · {r.observing} empresas em observação · {r.unlinked} itens sem empresa
-          confirmada
-        </p>
-        <Rate
-          label="Sugestões úteis"
-          note="Avaliações registradas na fila Hoje"
-          part={r.useful}
-          total={r.reviewed}
-        />
-        <Rate
-          label="Ação em até 24 horas"
-          note="Retomada enviada ou reunião entre os itens prontos com um dia completo"
-          part={r.acted}
-          total={r.elapsed}
-        />
-        <Rate
-          label="Resposta positiva em até 14 dias"
-          note="Empresas com interesse identificado após o envio"
-          part={r.positive}
-          total={r.resumed}
-        />
-        <Rate
-          label="Reunião qualificada em até 30 dias"
-          note="Empresas com presença, necessidade e próximo passo registrados"
-          part={r.qualified}
-          total={r.eligible}
-        />
-        <p className="mt-3 text-xs text-muted">
-          Cada taxa usa apenas janelas completas. Os resultados por empresa exigem vínculo confirmado.
-        </p>
-        <details className="mt-4">
-          <summary className="cursor-pointer font-medium">Critérios para ampliar o piloto</summary>
-          <p className="my-3 text-copy">
-            Nas duas últimas semanas com 24 horas completas, buscamos 20 avaliações por semana, 80% de
-            utilidade e 70% de ações. Confira as reuniões e qualquer contato indevido antes de ampliar.
-          </p>
-          {r.weeks.map((w, i) => (
-            <p key={i} className="border-b border-line py-2">
-              {i ? 'Última semana' : 'Semana anterior'} · {w.useful} úteis de {w.reviewed} avaliações ·{' '}
-              {w.acted} ações em {w.items} itens prontos ·{' '}
-              {w.reviewed < 20
-                ? 'Amostra insuficiente'
-                : w.useful >= 0.8 * w.reviewed && w.acted >= 0.7 * w.items
-                  ? 'Metas atingidas'
-                  : 'Revisar seleção'}
+      {mode === 'recovery' && (
+        <>
+          <div>
+            <h2 className="section-title">Recuperação em 90 dias</h2>
+            <p className="text-copy mt-2">
+              {r.total} sugestões · {r.observing} empresas em observação · {r.unlinked} itens sem empresa
+              confirmada
             </p>
-          ))}
-        </details>
-      </div>
-      {!!r.origins.length && (
-        <section>
-          <h2 className="section-title">Primeira sugestão por empresa</h2>
-          <p className="mt-2 text-copy">
-            Reuniões e custos registrados nos 30 dias seguintes, agrupados por origem. Uma empresa entra
-            uma única vez.
-          </p>
-          {r.origins.map((s) => (
-            <p key={s.origin} className="border-b border-line py-3">
-              {s.origin} · {s.qualified} de {s.companies} empresas qualificadas ·{' '}
-              {s.qualified
-                ? money(Number(s.cost) / s.qualified) + ' por empresa qualificada'
-                : money(s.cost) + ' registrados'}
+            <Rate
+              label="Sugestões úteis"
+              note="Avaliações registradas na fila Hoje"
+              part={r.useful}
+              total={r.reviewed}
+            />
+            <Rate
+              label="Ação em até 24 horas"
+              note="Retomada enviada ou reunião entre os itens prontos com um dia completo"
+              part={r.acted}
+              total={r.elapsed}
+            />
+            <Rate
+              label="Resposta positiva em até 14 dias"
+              note="Empresas com interesse identificado após o envio"
+              part={r.positive}
+              total={r.resumed}
+            />
+            <Rate
+              label="Reunião qualificada em até 30 dias"
+              note="Empresas com presença, necessidade e próximo passo registrados"
+              part={r.qualified}
+              total={r.eligible}
+            />
+            <p className="mt-3 text-xs text-muted">
+              Cada taxa usa apenas janelas completas. Os resultados por empresa exigem vínculo confirmado.
             </p>
-          ))}
-        </section>
-      )}
-      <section>
-        <h2 className="section-title mb-3">Custos e vendas</h2>
-        <p>
-          Gasto registrado de {money(r.money.spend)} · Vendas de {money(r.money.revenue)} · IA de US${' '}
-          {(Number(r.money.ai) / 1000000).toFixed(4)}
-        </p>
-        {Number(r.money.media) > 0 && (
-          <p className="mt-2 text-copy">
-            Mídia registrada de {money(r.money.media)}. Confira as empresas com investimento sem avanço no
-            Radar.
-          </p>
-        )}
-        {r.sources.map((s) => (
-          <p key={s.source} className="py-3 border-b border-line">
-            {s.source === 'manual' ? 'Registros manuais' : s.source} · {s.proposals} propostas · {s.wins}{' '}
-            vendas · {money(s.cost)}
-          </p>
-        ))}
-        {config?.admin && <EventsFile client={client} refresh={reload} />}
-      </section>
-      {!!r.stalled.length && (
-        <section>
-          <h2 className="section-title">Propostas sem retorno</h2>
-          <p className="text-copy my-2">
-            Sem nova mensagem ou compromisso aberto após pelo menos sete dias. Confira a conversa antes de
-            retomar.
-          </p>
-          {r.stalled.map((s) => (
-            <Link
-              key={s.id}
-              className="py-3 block border-b border-line"
-              href={'/unibox?threadId=' + s.id}
-            >
-              <span className={link}>{s.name}</span> · {date(s.occurred_at)}
-              <span className="block truncate text-copy">{s.subject}</span>
-            </Link>
-          ))}
-        </section>
-      )}
-      <section>
-        <h2 className="section-title">Fora da fila</h2>
-        <p className="text-copy my-2">
-          Amostra diária de conversas para conferir oportunidades que passaram despercebidas.
-        </p>
-        {r.sample.length ? (
-          r.sample.map((s) => (
-            <Link
-              key={s.id}
-              href={'/unibox?threadId=' + s.id}
-              className="py-3 block border-b border-line"
-            >
-              <span className={link}>{s.subject}</span> · {date(s.sent_at)}
-              <span className="block truncate text-copy">{s.evidence}</span>
-            </Link>
-          ))
+            <details open className="mt-4">
+              <summary className="cursor-pointer font-medium">Critérios para ampliar o piloto</summary>
+              <p className="my-3 text-copy">
+                Nas duas últimas semanas com 24 horas completas, buscamos 20 avaliações por semana, 80% de
+                utilidade e 70% de ações. Confira as reuniões e qualquer contato indevido antes de
+                ampliar.
+              </p>
+              {r.weeks.map((w, i) => (
+                <p key={i} className="border-b border-line py-2">
+                  {i ? 'Última semana' : 'Semana anterior'} · {w.useful} úteis de {w.reviewed} avaliações
+                  · {w.acted} ações em {w.items} itens prontos ·{' '}
+                  {w.reviewed < 20
+                    ? 'Amostra insuficiente'
+                    : w.useful >= 0.8 * w.reviewed && w.acted >= 0.7 * w.items
+                      ? 'Metas atingidas'
+                      : 'Revisar seleção'}
+                </p>
+              ))}
+            </details>
+          </div>
+        </>
+      )}{' '}
+      {mode === 'origins' &&
+        (r.origins.length ? (
+          <section>
+            <h2 className="section-title">Primeira sugestão por empresa</h2>
+            <p className="mt-2 text-copy">
+              Reuniões e custos registrados nos 30 dias seguintes, agrupados por origem. Uma empresa entra
+              uma única vez.
+            </p>
+            {r.origins.map((s) => (
+              <p key={s.origin} className="border-b border-line py-3">
+                {s.origin} · {s.qualified} de {s.companies} empresas qualificadas ·{' '}
+                {s.qualified
+                  ? money(Number(s.cost) / s.qualified) + ' por empresa qualificada'
+                  : money(s.cost) + ' registrados'}
+              </p>
+            ))}
+          </section>
         ) : (
-          <p className="text-muted">Sem conversas para revisar.</p>
-        )}
-      </section>
+          <p>Sem sugestões por empresa neste período.</p>
+        ))}{' '}
+      {mode === 'revenue' && (
+        <section>
+          <h2 className="section-title mb-3">Custos e vendas</h2>
+          <p>
+            Gasto registrado de {money(r.money.spend)} · Vendas de {money(r.money.revenue)} · IA de US${' '}
+            {(Number(r.money.ai) / 1000000).toFixed(4)}
+          </p>
+          {Number(r.money.media) > 0 && (
+            <p className="mt-2 text-copy">
+              Mídia registrada de {money(r.money.media)}. Confira as empresas com investimento sem avanço
+              no Radar.
+            </p>
+          )}
+          {r.sources.map((s) => (
+            <p key={s.source} className="py-3 border-b border-line">
+              {s.source === 'manual' ? 'Registros manuais' : s.source} · {s.proposals} propostas ·{' '}
+              {s.wins} vendas · {money(s.cost)}
+            </p>
+          ))}
+          {config?.admin && (
+            <a href="/imports" className={link}>
+              Importar resultados
+            </a>
+          )}
+        </section>
+      )}{' '}
+      {mode === 'review' && (
+        <>
+          {!!r.stalled.length && (
+            <section>
+              <h2 className="section-title">Propostas sem retorno</h2>
+              <p className="text-copy my-2">
+                Sem nova mensagem ou compromisso aberto após pelo menos sete dias. Confira a conversa
+                antes de retomar.
+              </p>
+              {r.stalled.map((s) => (
+                <Link
+                  key={s.id}
+                  className="py-3 block border-b border-line"
+                  href={'/unibox?threadId=' + s.id}
+                >
+                  <span className={link}>{s.name}</span> · {date(s.occurred_at)}
+                  <span className="block truncate text-copy">{s.subject}</span>
+                </Link>
+              ))}
+            </section>
+          )}
+          <section>
+            <h2 className="section-title">Fora da fila</h2>
+            <p className="text-copy my-2">
+              Amostra diária de conversas para conferir oportunidades que passaram despercebidas.
+            </p>
+            {r.sample.length ? (
+              r.sample.map((s) => (
+                <Link
+                  key={s.id}
+                  href={'/unibox?threadId=' + s.id}
+                  className="py-3 block border-b border-line"
+                >
+                  <span className={link}>{s.subject}</span> · {date(s.sent_at)}
+                  <span className="block truncate text-copy">{s.evidence}</span>
+                </Link>
+              ))
+            ) : (
+              <p className="text-muted">Sem conversas para revisar.</p>
+            )}
+          </section>
+        </>
+      )}
     </div>
   );
 }
-export default function Results({ client }: { client: string }) {
-  return client ? <Report client={client} /> : <ChooseClient />;
+export default function Results({ client, mode }: { client: string; mode: string }) {
+  return client ? <Report key={client} client={client} mode={mode} /> : <ChooseClient />;
 }

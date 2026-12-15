@@ -250,8 +250,8 @@ function SettingsContent() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="page-title">Configurações</h1>
-        <p className="text-sm text-muted">Gerencie a organização, o OverRoi ID e as integrações.</p>
+        <h1 className="page-title">Organização</h1>
+        <p className="text-sm text-muted">Alterações nesta página valem para toda a organização.</p>
       </div>
 
       <nav
@@ -361,9 +361,7 @@ function SettingsContent() {
           </div>
 
           <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Modelos de IA
-            </p>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Modelos de IA</p>
             <div className="mt-1.5 space-y-1 text-[11px] text-copy">
               <div className="truncate" title={ai?.modelFast}>
                 Triagem: <code className="font-mono text-xs">{ai?.modelFast || '—'}</code>
@@ -515,10 +513,7 @@ function SettingsContent() {
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label
-                htmlFor="nome-da-organizacao"
-                className="mb-1 block text-xs font-semibold text-copy"
-              >
+              <label htmlFor="nome-da-organizacao" className="mb-1 block text-xs font-semibold text-copy">
                 Nome da organização
               </label>
               <input

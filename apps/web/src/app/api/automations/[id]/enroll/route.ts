@@ -7,10 +7,7 @@ const enrollSchema = z.object({
   limit: z.coerce.number().int().min(1).max(1000).default(200),
 });
 
-export async function POST(
-  req: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const session = await requireSession();
     const { id } = await context.params;
@@ -20,16 +17,21 @@ export async function POST(
       id: string;
       client_id: string;
       definition: AutomationDefinition;
-    }>(
-      `select id, client_id, definition from automations where id = $1 and organization_id = $2`,
-      [id, session.organizationId],
-    );
+    }>(`select id, client_id, definition from automations where id = $1 and organization_id = $2`, [
+      id,
+      session.organizationId,
+    ]);
     const auto = autoRes.rows[0];
     if (!auto) {
       return Response.json({ error: 'Fluxo não encontrado.' }, { status: 404 });
     }
 
     const triggerNode = getAutomationTrigger(auto.definition);
+    if (triggerNode?.data.trigger.kind === 'schedule')
+      return Response.json(
+        { error: 'Escolha uma entrada disponível antes de inscrever contatos.' },
+        { status: 422 },
+      );
     const entryPolicy = triggerNode?.data.entryPolicy || 'once';
     const triggerData = triggerNode?.data.trigger;
     const mxFilter =

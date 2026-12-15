@@ -1,12 +1,12 @@
 # Fundação de recuperação comercial
 
-A primeira entrega organiza empresas e permite registrar retornos manuais na Unibox. O filtro **Retornos** reúne conversas com pelo menos um compromisso aberto, ordenadas pela próxima data, inclusive as arquivadas. O horário aparece no fuso local. Salvar não agenda envio nem cria reunião. Cada compromisso conserva seu responsável. O último cadastro também define o responsável da conversa.
+A primeira entrega organiza empresas e permite registrar retornos manuais em Conversas. O filtro **Retornos** reúne conversas com pelo menos um compromisso aberto, ordenadas pela próxima data, inclusive as arquivadas. O horário aparece no fuso local. Salvar não agenda envio nem cria reunião. Cada compromisso conserva seu responsável. O último cadastro também define o responsável da conversa.
 
 ## Como validar
 
 1. Use uma base PostgreSQL local de teste e execute `npm run migrate` e `npm run seed`. O processo web e o worker também inicializam as migrações sob uma trava comum.
 2. Em **Leads**, importe um CSV com `email,company,cnpj`. O CNPJ completo com dígitos verificadores válidos, numérico ou alfanumérico, agrupa os contatos pela raiz dentro do cliente. A validação é estrutural. Ela não comprova situação na Receita nem vínculo do decisor. Não há associação por nome ou domínio. Reimportar preserva o vínculo existente.
-3. Na **Unibox**, abra uma conversa, escolha **Retornos** e salve uma ação com data e responsável. Confira o filtro, recarregue e conclua ou cancele. Um bloqueio no cliente cancela os lembretes daquele endereço no mesmo cliente. O bloqueio manual na visão de todos os clientes tem alcance da organização.
+3. Em **Conversas**, abra uma conversa, escolha **Retornos** e salve uma ação com data e responsável. Confira o filtro, recarregue e conclua ou cancele. Um bloqueio no cliente cancela os lembretes daquele endereço no mesmo cliente. O bloqueio manual na visão de todos os clientes tem alcance da organização.
 4. Para medir o piloto, considerar reunião qualificada apenas quando houve presença, necessidade compatível com a oferta e próximo passo registrado. Retorno concluído não equivale a reunião realizada. Veja a [fila Hoje e o histórico](recuperacao-v2.md) para acompanhar reuniões e retomadas.
 
 ## Migração e proteção dos envios

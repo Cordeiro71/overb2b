@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { query, withTransaction } from '@overb2b/core';
+import { inferReason, query, withTransaction } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
 
 type Context = { params: Promise<{ threadId: string }> };
@@ -7,6 +7,7 @@ const id = z.string().regex(/^[1-9]\d{0,17}$/);
 const change = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('create'),
+    confirmConflict: z.boolean().optional(),
     action: z.string().trim().min(1).max(240),
     owner: id,
     dueAt: z.string().datetime(),
@@ -39,6 +40,15 @@ export async function GET(_req: Request, ctx: Context) {
       [org, threadId],
     );
     if (!thread.rowCount) return missing();
+    const {
+      rows: [message],
+    } = await query(
+      `select m.body_text,m.sent_at,m.auto_reply,t.ai_category from conversation_messages m join threads t on t.id=m.thread_id where m.thread_id=$1 and m.direction='inbound' order by m.sent_at desc,m.id desc limit 1`,
+      [threadId],
+    );
+    const suggestion =
+      message &&
+      inferReason(message.body_text || '', message.sent_at, message.ai_category, message.auto_reply);
     const [owners, items] = await Promise.all([
       query('select id,name from users where organization_id=$1 and is_active order by name,id', [org]),
       query(
@@ -49,6 +59,12 @@ export async function GET(_req: Request, ctx: Context) {
       ),
     ]);
     return Response.json({
+      suggested:
+        suggestion &&
+        ['absence', 'return'].includes(suggestion.reason) &&
+        suggestion.due.getTime() > Date.now()
+          ? suggestion.due
+          : null,
       owners: owners.rows,
       items: items.rows,
       owner: thread.rows[0].owner_id ?? session.userId,
@@ -91,9 +107,29 @@ export async function POST(req: Request, ctx: Context) {
          and lower(email)=lower($3)`,
         [org, thread.client_id, thread.contact_email],
       );
-      if (blocked.rowCount || ['unsubscribe', 'bounce'].includes(thread.ai_category)) {
+      if (blocked.rowCount || ['unsubscribe', 'bounce', 'not_interested'].includes(thread.ai_category)) {
         return Response.json({ error: 'Contato bloqueado para retorno.' }, { status: 409 });
       }
+      await tx.query('select id from users where id=$1 and organization_id=$2 for update', [
+        data.owner,
+        org,
+      ]);
+      if (
+        !data.confirmConflict &&
+        (
+          await tx.query(
+            `select 1 from commitments where organization_id=$1 and owner_id=$2 and status='open' and source_key<>$4 and due_at between $3::timestamptz-interval '15 min' and $3::timestamptz+interval '15 min' limit 1`,
+            [org, data.owner, data.dueAt, data.key],
+          )
+        ).rowCount
+      )
+        return Response.json(
+          {
+            conflict: true,
+            error: 'Há outro compromisso em até 15 minutos desse horário. Manter os dois?',
+          },
+          { status: 409 },
+        );
       const saved = await tx.query(
         `insert into commitments (organization_id,client_id,thread_id,owner_id,action,due_at,timezone,source,source_key)
          select $1,$2,$3,id,$5,$6,$7,'manual',$8 from users

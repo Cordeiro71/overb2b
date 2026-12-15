@@ -1,6 +1,8 @@
 'use client';
+import { CampaignNav } from '@/components/SectionNav';
 
 import React, { useEffect, useState, useCallback } from 'react';
+import { Review } from '@/components/commercial/Review';
 import StudyPanel from '@/components/commercial/Study';
 import Link from 'next/link';
 import { Pause, Play, Plus, Send, ShieldCheck, Sparkles, Trash2, UserPlus } from 'lucide-react';
@@ -29,6 +31,7 @@ interface CampaignRow {
 
 export default function CampaignsPage() {
   const { selectedClientId } = useClientScope();
+  const [review, setReview] = useState<{ campaign: CampaignRow; activate: boolean }>();
   const [campaigns, setCampaigns] = useState<CampaignRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<string | null>(null);
@@ -50,19 +53,16 @@ export default function CampaignsPage() {
   }, [load]);
 
   async function toggleStatus(c: CampaignRow) {
-    const nextStatus = c.status === 'active' ? 'paused' : 'active';
+    if (c.status !== 'active') {
+      setReview({ campaign: c, activate: true });
+      return;
+    }
+    const nextStatus = 'paused';
     await fetch(`/api/campaigns/${c.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: nextStatus }),
     });
-    await load();
-  }
-
-  async function enrollValidLeads(id: string) {
-    const res = await fetch(`/api/campaigns/${id}/enroll`, { method: 'POST' });
-    const data = (await res.json()) as { enrolled?: number };
-    setBanner(`${data.enrolled || 0} novo(s) lead(s) válidos inscritos na fila da campanha.`);
     await load();
   }
 
@@ -77,14 +77,25 @@ export default function CampaignsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="page-title">Campanhas</h1>
-          <p className="text-sm text-muted">Acompanhe os envios e as respostas de cada sequência.</p>
         </div>
         <Link href="/campaigns/new" className="btn">
           <Plus className="h-4 w-4" />
           Nova campanha
         </Link>
       </div>
+      <CampaignNav />
 
+      {review && (
+        <Review
+          {...review}
+          close={() => setReview(undefined)}
+          done={(n) => {
+            setBanner((review.activate ? 'Campanha ativada. ' : '') + n + ' novos contatos inscritos.');
+            setReview(undefined);
+            void load();
+          }}
+        />
+      )}
       {banner && (
         <div className="border border-line bg-positive px-4 py-3 text-sm font-medium text-accent">
           {banner}
@@ -101,9 +112,7 @@ export default function CampaignsPage() {
         <div className="border border-dashed border-rule bg-white p-12 text-center">
           <Send className="mx-auto h-10 w-10 text-muted" />
           <p className="mt-3 text-sm font-semibold text-copy">Nenhuma campanha criada ainda</p>
-          <p className="mt-1 text-xs text-muted">
-            Crie sua primeira cadência com Spintax e MX Routing automático.
-          </p>
+          <p className="mt-1 text-xs text-muted">Comece pela meta ou pela primeira mensagem.</p>
           <Link href="/campaigns/new" className="mt-4 btn">
             <Plus className="h-4 w-4" /> Criar campanha
           </Link>
@@ -142,7 +151,7 @@ export default function CampaignsPage() {
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
                       {c.mx_routing_enabled && (
                         <span className="inline-flex items-center gap-1 bg-soft px-2 py-0.5 font-medium text-accent">
-                          <Sparkles className="h-3 w-3" /> Roteamento MX ativo
+                          <Sparkles className="h-3 w-3" /> Caixa por provedor
                         </span>
                       )}
                       {c.plain_text_only && (
@@ -162,12 +171,12 @@ export default function CampaignsPage() {
 
                   <div className="flex flex-wrap items-center gap-2">
                     <button
-                      onClick={() => enrollValidLeads(c.id)}
+                      onClick={() => setReview({ campaign: c, activate: false })}
                       className="inline-flex items-center gap-1.5 border border-line px-3 py-1.5 text-xs font-semibold text-copy hover:bg-canvas"
                       title="Inscrever novos leads válidos do cliente"
                     >
                       <UserPlus className="h-3.5 w-3.5" />
-                      Inscrever leads
+                      Inscrever contatos
                     </button>
                     <button
                       onClick={() => toggleStatus(c)}
@@ -183,7 +192,7 @@ export default function CampaignsPage() {
                         </>
                       ) : (
                         <>
-                          <Play className="h-3.5 w-3.5" /> Ativar
+                          <Play className="h-3.5 w-3.5" /> Revisar e ativar
                         </>
                       )}
                     </button>
@@ -200,12 +209,10 @@ export default function CampaignsPage() {
                 <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-4 bg-soft p-4 text-xs">
                   <div>
                     <p className="text-muted">Inscritos</p>
-                    <p className="mt-0.5 text-base font-bold text-ink tabular-nums">
-                      {c.total_enrolled}
-                    </p>
+                    <p className="mt-0.5 text-base font-bold text-ink tabular-nums">{c.total_enrolled}</p>
                   </div>
                   <div>
-                    <p className="text-muted">Na Fila / Ativos</p>
+                    <p className="text-muted">Na fila ou ativos</p>
                     <p className="mt-0.5 text-base font-bold text-accent tabular-nums">
                       {c.active_leads}
                     </p>
@@ -217,7 +224,7 @@ export default function CampaignsPage() {
                     </p>
                   </div>
                   <div>
-                    <p className="text-muted">Bounces</p>
+                    <p className="text-muted">Devoluções</p>
                     <p className="mt-0.5 text-base font-bold text-danger tabular-nums">
                       {c.bounced_leads}
                     </p>

@@ -10,7 +10,9 @@ export interface ClientOption {
   status: string;
 }
 
+type QueuePositions = Map<string, { tab: string; filter: string; position: number }>;
 interface ClientContextValue {
+  rememberView: React.MutableRefObject<QueuePositions>;
   clients: ClientOption[];
   selectedClientId: string;
   setSelectedClientId: (id: string) => void;
@@ -18,15 +20,28 @@ interface ClientContextValue {
 }
 
 const ClientContext = createContext<ClientContextValue>({
+  rememberView: { current: new Map() },
   clients: [],
   selectedClientId: '',
   setSelectedClientId: () => {},
   refreshClients: async () => {},
 });
 
-export function ClientProvider({ children }: { children: React.ReactNode }) {
+export function ClientProvider({ children, scope }: { children: React.ReactNode; scope: string }) {
+  const rememberView = React.useRef<QueuePositions>(new Map());
   const [clients, setClients] = useState<ClientOption[]>([]);
-  const [selectedClientId, setSelectedClientId] = useState<string>('');
+  const [selectedClientId, select] = useState('');
+  const [ready, mark] = useState(false);
+  const key = 'overb2b-scope-' + scope;
+  const setSelectedClientId = useCallback(
+    (id: string) => {
+      select(id);
+      try {
+        sessionStorage.setItem(key, id);
+      } catch {}
+    },
+    [key],
+  );
 
   const refreshClients = useCallback(async () => {
     try {
@@ -34,11 +49,18 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = (await res.json()) as { clients: ClientOption[] };
         setClients(data.clients || []);
+        let id = '';
+        try {
+          id = sessionStorage.getItem(key) || '';
+        } catch {}
+        setSelectedClientId(data.clients?.some((c) => c.id === id) ? id : '');
       }
     } catch {
       // Ignore network hiccup
+    } finally {
+      mark(true);
     }
-  }, []);
+  }, [key, setSelectedClientId]);
 
   useEffect(() => {
     refreshClients();
@@ -46,9 +68,15 @@ export function ClientProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <ClientContext.Provider
-      value={{ clients, selectedClientId, setSelectedClientId, refreshClients }}
+      value={{ rememberView, clients, selectedClientId, setSelectedClientId, refreshClients }}
     >
-      {children}
+      {ready ? (
+        children
+      ) : (
+        <p role="status" className="p-8 text-sm">
+          Carregando clientes…
+        </p>
+      )}
     </ClientContext.Provider>
   );
 }

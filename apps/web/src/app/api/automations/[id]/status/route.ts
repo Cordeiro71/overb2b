@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   query,
+  getAutomationTrigger,
   validateAutomationDefinition,
   type AutomationDefinition,
 } from '@overb2b/core';
@@ -10,10 +11,7 @@ const statusSchema = z.object({
   status: z.enum(['draft', 'active', 'paused', 'archived']),
 });
 
-export async function POST(
-  req: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const session = await requireSession();
     const { id } = await context.params;
@@ -29,6 +27,11 @@ export async function POST(
     }
 
     if (body.status === 'active') {
+      if (getAutomationTrigger(auto.definition)?.data.trigger.kind === 'schedule')
+        return Response.json(
+          { error: 'Agendamento diário indisponível. Escolha entrada manual ou por importação.' },
+          { status: 422 },
+        );
       const issues = validateAutomationDefinition(auto.definition);
       if (issues.length > 0) {
         return Response.json(

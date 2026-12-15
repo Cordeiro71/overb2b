@@ -94,6 +94,7 @@ export async function radar(org: string, client: string) {
   >(
     `
  select r.company_id,c.name,c.cnpj_root,r.segment,r.region,r.size_band,r.source,r.source_version,r.established,
+ (select t.id::text from threads t join leads l on t.lead_id=l.id where t.organization_id=$1 and t.client_id=$2 and l.company_id=c.id order by t.last_message_at desc nulls last,t.id desc limit 1) thread_id,
  r.site,r.keyword,r.checked_at,r.check_error,r.lead_id,r.valid_until,r.proof,r.offer,
  exists(select 1 from outreach_eligible where id=r.lead_id and company_id=r.company_id) eligible,
  (select json_agg(json_build_object('id',l.id::text,'email',l.email,'role',l.role_title,'verified',l.validation_status='valid' and l.validation_provider in ('millionverifier','reoon'),'status',l.status))

@@ -1,25 +1,13 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef, useLayoutEffect } from 'react';
 import Link from 'next/link';
-import {
-  ArrowLeft,
-  ArrowUpRight,
-  ChartNoAxesColumn,
-  ChevronDown,
-  RefreshCw,
-  Upload,
-  UserRound,
-  CalendarDays,
-  Clock3,
-} from 'lucide-react';
+import { MoreHorizontal, X, RefreshCw } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { Modal } from '@/components/ui';
-import Radar from '@/components/commercial/Radar';
 import Results from '@/components/commercial/Results';
 import { Evaluate } from '@/components/commercial/common';
-import Indicators from './Indicators';
-import HistoryImport from './HistoryImport';
+import { Conversation } from '../unibox/Conversation';
 
 const reasons = {
   proposal: 'Pedido de proposta',
@@ -169,7 +157,13 @@ function Change({
               name="at"
               className={field}
               required
-              defaultValue={action === 'snooze' || outcome === 'scheduled' ? tomorrow : nowLocal()}
+              defaultValue={
+                action === 'snooze' || outcome === 'scheduled'
+                  ? tomorrow
+                  : item.reason === 'commitment' && item.evidence.includes('resultado da reunião')
+                    ? new Date(Date.parse(item.due) - 10800000).toISOString().slice(0, 16)
+                    : nowLocal()
+              }
             />
           </label>
         )}
@@ -198,7 +192,7 @@ function Change({
           </p>
         )}
         {(action === 'dismiss' || action === 'resolved') && (
-          <p>Esta pendência sairá de Hoje. A conversa continuará disponível na Unibox.</p>
+          <p>Esta pendência sairá de Hoje. A conversa continuará disponível em Conversas.</p>
         )}
         {error && (
           <p role="alert" className="text-danger">
@@ -218,17 +212,80 @@ function Change({
   );
 }
 
-function Queue({ client, tab, setTab }: { client: string; tab: string; setTab: (t: string) => void }) {
+function Queue({ client }: { client: string }) {
   const [data, setData] = useState<Data>();
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
 
-  const [filter, setFilter] = useState('');
+  const { rememberView } = useClientScope();
+  const saved = rememberView.current.get(client);
+  const [filter, setFilter] = useState(saved?.filter || '');
+  const [tab, setTab] = useState(saved?.tab || 'act');
+  const [restored, restore] = useState(false);
+  useEffect(() => {
+    if (data && !restored) {
+      restore(true);
+      if (saved?.position) window.scrollTo(0, saved.position);
+    }
+  }, [data, restored, saved]);
+  useEffect(() => {
+    if (!restored) return;
+    const save = () => rememberView.current.set(client, { tab, filter, position: window.scrollY });
+    save();
+    window.addEventListener('scroll', save, { passive: true });
+    return () => window.removeEventListener('scroll', save);
+  }, [restored, tab, filter, client, rememberView]);
+
   const [expanded, setExpanded] = useState('');
   const [changing, setChanging] = useState<{ item: Item; action: Action }>();
-  const [showImport, setShowImport] = useState(false);
-  const [stats, setStats] = useState(false);
+  const [current, select] = useState<Item>();
+  const trigger = useRef<{ element: HTMLButtonElement; offset: number } | undefined>(undefined);
+  const panel = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const detail = panel.current;
+    if (!detail) return;
+    const narrow = matchMedia('(max-width: 1023px)');
+    const muted = new Set<HTMLElement>();
+    function restorePage() {
+      for (const node of muted) node.inert = false;
+      muted.clear();
+    }
+    function sync() {
+      restorePage();
+      if (!narrow.matches || !detail) return;
+      // On small screens the panel covers the app. Keep its controls as the only tab stops.
+      let child: HTMLElement = detail;
+      while (child.parentElement) {
+        for (const sibling of Array.from(child.parentElement.children)) {
+          if (sibling !== child && sibling instanceof HTMLElement && !sibling.inert) {
+            sibling.inert = true;
+            muted.add(sibling);
+          }
+        }
+        child = child.parentElement;
+      }
+      if (!detail.contains(document.activeElement)) detail.querySelector('button')?.focus();
+    }
+    sync();
+    narrow.addEventListener('change', sync);
+    return () => {
+      restorePage();
+      narrow.removeEventListener('change', sync);
+    };
+  }, [current]);
+  const close = () => {
+    const previous = trigger.current;
+    select(undefined);
+    requestAnimationFrame(() => {
+      if (previous?.element.isConnected) {
+        previous.element.focus({ preventScroll: true });
+        window.scrollTo({ top: previous.offset, behavior: 'instant' });
+      } else document.getElementById('conteudo')?.focus({ preventScroll: true });
+    });
+  };
+  const [sent, report] = useState('');
+  const [reviewed, mark] = useState(false);
   const [limit, setLimit] = useState(25);
   useEffect(() => {
     const c = new AbortController();
@@ -259,74 +316,45 @@ function Queue({ client, tab, setTab }: { client: string; tab: string; setTab: (
   );
   const active = items.filter((i) => !i.review);
   const review = items.filter((i) => i.review);
-  const list = tab === 'act' ? active : review;
+  const list =
+    tab === 'mine'
+      ? active.filter((i) => i.reason === 'commitment' && i.ownerId === data?.me)
+      : tab === 'act'
+        ? active
+        : review;
   const groups = new Map<string, Item[]>();
   for (const item of list) {
     if (!groups.has(item.group)) groups.set(item.group, []);
     groups.get(item.group)!.push(item);
   }
-  if (stats)
-    return (
-      <div className="space-y-5">
-        <button className="inline-flex items-center gap-2 text-sm" onClick={() => setStats(false)}>
-          <ArrowLeft size={15} /> Hoje
-        </button>
-        <Indicators />
-      </div>
-    );
   return (
-    <div className="space-y-8">
-      <header className="flex flex-wrap justify-between items-center gap-4">
-        <div>
-          <h1 className="page-title">Hoje</h1>
-          <p className="text-sm text-copy first-letter:uppercase" suppressHydrationWarning>
-            {fmt(new Date().toISOString(), { weekday: 'long', day: 'numeric', month: 'long' })}
-          </p>
-        </div>
-        <div className="flex gap-2 flex-wrap">
-          <button className="btn secondary" onClick={() => setStats(true)}>
-            <ChartNoAxesColumn />
-            Indicadores
-          </button>
-          {data?.canImport && (
-            <button className="btn" onClick={() => setShowImport(true)}>
-              <Upload />
-              Importar histórico
-            </button>
-          )}
-        </div>
+    <div className="space-y-6">
+      <header className="flex flex-wrap gap-4 items-center justify-between">
+        <h1 className="page-title">Hoje</h1>
+        <span className="text-copy text-sm first-letter:uppercase" suppressHydrationWarning>
+          {fmt(new Date().toISOString(), { weekday: 'long', day: 'numeric', month: 'long' })}
+        </span>
       </header>
       <section>
-        <div className="flex flex-wrap-reverse items-center justify-between gap-x-4 gap-y-2 border-b border-rule">
-          <div className="flex gap-3 sm:gap-6 text-[13px] sm:text-sm font-semibold flex-wrap">
-            {(['act', 'review', 'radar', 'results'] as const).map((t) => (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line">
+          <nav className="section-nav" aria-label="Fila comercial">
+            {(['act', 'review', 'mine'] as const).map((t) => (
               <button
                 key={t}
                 aria-pressed={tab === t}
                 onClick={() => {
+                  select(undefined);
                   setTab(t);
                   setLimit(25);
+                  setExpanded('');
+                  setFilter('');
                 }}
-                className={
-                  'flex items-center gap-2 py-4 border-b-2 ' +
-                  (tab === t ? 'border-ink' : 'border-transparent text-muted hover:text-ink')
-                }
               >
-                {t === 'act'
-                  ? 'Para agir'
-                  : t === 'review'
-                    ? 'Conferir'
-                    : t === 'radar'
-                      ? 'Radar'
-                      : 'Resultados'}{' '}
-                {(t === 'act' || t === 'review') && (
-                  <span className={'tabular-nums text-xs ' + (tab === t ? 'text-accent' : '')}>
-                    {data ? (t === 'act' ? active : review).length : '–'}
-                  </span>
-                )}
+                {t === 'act' ? 'Para agir' : t === 'review' ? 'Conferir' : 'Meus retornos'}{' '}
+                {t === 'mine' ? '' : t === 'act' ? active.length : review.length}
               </button>
             ))}
-          </div>
+          </nav>
           {(tab === 'act' || tab === 'review') && (
             <div className="flex gap-2 items-center">
               <select
@@ -348,199 +376,216 @@ function Queue({ client, tab, setTab }: { client: string; tab: string; setTab: (
             </div>
           )}
         </div>
-        {tab === 'radar' ? (
-          <Radar client={client} />
-        ) : tab === 'results' ? (
-          <Results client={client} />
-        ) : error ? (
-          <button className="text-danger text-sm py-8" onClick={refresh}>
-            Não foi possível carregar a fila. Tentar novamente
-          </button>
-        ) : !data ? (
-          <p role="status" className="py-10 text-sm text-muted">
-            Carregando conversas…
+        {sent && (
+          <p role="status" className="text-sm text-accent py-3">
+            {sent}
           </p>
-        ) : !list.length ? (
-          <div className="py-14 space-y-2 border-b border-line">
-            <h2 className="section-title">
-              {filter
-                ? 'Nenhuma conversa com este filtro'
-                : tab === 'review'
-                  ? 'Tudo conferido'
-                  : 'Nenhuma retomada pendente'}
-            </h2>
-            {filter ? (
-              <button className="text-sm text-accent" onClick={() => setFilter('')}>
-                Limpar filtro
+        )}
+        <div className={current ? 'daily-split' : ''}>
+          <div className="min-w-0">
+            {error ? (
+              <button className="text-danger text-sm py-8" onClick={refresh}>
+                Não foi possível carregar a fila. Tentar novamente
               </button>
-            ) : tab === 'act' && review.length ? (
-              <button className="text-sm text-accent" onClick={() => setTab('review')}>
-                Conferir histórico ({review.length}) →
-              </button>
-            ) : (
-              <p className="text-sm text-copy">
-                {tab === 'act'
-                  ? 'Pedidos sem resposta e retornos vencidos aparecem aqui.'
-                  : 'Conversas com data ou histórico incerto aparecem aqui.'}
+            ) : !data ? (
+              <p role="status" className="py-10 text-sm text-muted">
+                Carregando conversas…
               </p>
+            ) : !list.length ? (
+              <div className="py-14 space-y-2 border-b border-line">
+                <h2 className="section-title">
+                  {filter
+                    ? 'Nenhuma conversa com este filtro'
+                    : tab === 'review'
+                      ? 'Tudo conferido'
+                      : 'Nenhuma retomada pendente'}
+                </h2>
+                {data.canImport && tab === 'act' && !filter && !review.length && (
+                  <Link className="text-sm text-accent inline-block py-2" href="/imports">
+                    Importar histórico
+                  </Link>
+                )}
+                {filter ? (
+                  <button className="text-sm text-accent" onClick={() => setFilter('')}>
+                    Limpar filtro
+                  </button>
+                ) : tab === 'act' && review.length ? (
+                  <button className="text-sm text-accent" onClick={() => setTab('review')}>
+                    Conferir histórico ({review.length}) →
+                  </button>
+                ) : (
+                  <p className="text-sm text-copy">
+                    {tab === 'act'
+                      ? 'Pedidos sem resposta e retornos vencidos aparecem aqui.'
+                      : tab === 'mine'
+                        ? 'Seus lembretes vencidos aparecem aqui.'
+                        : 'Conversas com data ou histórico incerto aparecem aqui.'}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <>
+                {tab === 'review' && (
+                  <p className="text-sm text-copy py-4 border-b border-line">
+                    Confira o histórico e os enviados antes de retomar estas conversas.
+                  </p>
+                )}
+                {Array.from(groups.entries())
+                  .slice(0, limit)
+                  .map(([group, rows]) => (
+                    <article key={group}>
+                      {rows.map((i) => {
+                        const change = (action: Action) => setChanging({ item: i, action });
+                        const open = expanded === i.key;
+                        const meeting =
+                          i.reason === 'commitment' && i.evidence.includes('resultado da reunião');
+                        const due = new Date(i.due);
+                        return (
+                          <div
+                            key={i.key}
+                            className={'daily-item ' + (current?.key === i.key ? 'selected' : '')}
+                          >
+                            <div className="daily-main">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                                  <h2 className="text-base font-semibold break-words">
+                                    {i.company || i.contact}
+                                  </h2>
+                                  <span className="text-xs text-muted">
+                                    {!client && i.client + ' · '}
+                                    {day(due) !== day(new Date()) &&
+                                      fmt(i.due, { day: 'numeric', month: 'short' }) + ' · '}
+                                    {fmt(i.due, { hour: '2-digit', minute: '2-digit' })}
+                                  </span>
+                                </div>
+                                <p className="text-sm text-copy mt-1 break-words line-clamp-2">
+                                  {i.company && i.contact + ' · '}
+                                  {i.reason !== 'commitment' && reasons[i.reason] + ' · '}
+                                  {i.evidence || i.subject}
+                                </p>
+                                <p className="text-xs text-muted mt-1">{i.owner || 'Sem responsável'}</p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  className="text-accent font-semibold text-sm min-h-11"
+                                  onClick={(e) => {
+                                    if (meeting) return change('meeting');
+                                    trigger.current = {
+                                      element: e.currentTarget,
+                                      offset: window.scrollY,
+                                    };
+                                    mark(false);
+                                    select(i);
+                                    setExpanded('');
+                                    report('');
+                                  }}
+                                >
+                                  {meeting ? 'Registrar' : i.review ? 'Conferir' : 'Retomar'}
+                                </button>
+                                <button
+                                  className="icon-button"
+                                  aria-expanded={open}
+                                  aria-label={'Mais ações para ' + i.contact}
+                                  onClick={() => setExpanded(open ? '' : i.key)}
+                                >
+                                  <MoreHorizontal size={18} />
+                                </button>
+                              </div>
+                            </div>
+                            {open && (
+                              <div className="space-y-3 mt-3 text-sm break-words">
+                                <p>{i.evidence}</p>
+                                <p className="text-xs text-muted">
+                                  {i.email} · {i.source}
+                                  {i.received
+                                    ? ' · ' + fmt(i.received, { dateStyle: 'short', timeStyle: 'short' })
+                                    : ''}
+                                </p>
+                                {i.lastSent && (
+                                  <p>
+                                    Último envio ·{' '}
+                                    {fmt(i.lastSent, { dateStyle: 'short', timeStyle: 'short' })} ·{' '}
+                                    {i.lastText}
+                                  </p>
+                                )}
+                                {i.incomplete && <p>Histórico de enviados incompleto.</p>}
+                                <div className="flex flex-wrap gap-x-5 gap-y-2">
+                                  {(Object.keys(labels) as Action[]).map((a) => (
+                                    <button
+                                      key={a}
+                                      onClick={() => change(a)}
+                                      className={a === 'block' ? 'text-danger' : 'text-accent'}
+                                    >
+                                      {labels[a]}
+                                    </button>
+                                  ))}
+                                </div>
+                                <Evaluate client={i.clientId} thread={i.id} item={i.key} />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </article>
+                  ))}
+                {groups.size > limit && (
+                  <button className="btn secondary mt-5" onClick={() => setLimit(limit + 25)}>
+                    Mostrar mais
+                  </button>
+                )}
+              </>
             )}
           </div>
-        ) : (
-          <>
-            {tab === 'review' && (
-              <p className="text-sm text-copy py-4 border-b border-line">
-                Confira o histórico e os enviados antes de retomar estas conversas.
-              </p>
-            )}
-            {[...groups.entries()].slice(0, limit).map(([group, rows]) => (
-              <article
-                key={group}
-                className="grid gap-2 md:grid-cols-[24%_1fr] md:gap-6 border-b border-line py-5"
-              >
-                <div className="min-w-0">
-                  <h2 className="font-semibold tracking-tight break-words">
-                    {rows[0].company || rows[0].contact}
-                  </h2>
-                  <p className="text-xs mt-1 text-muted break-words">{rows[0].client}</p>
+          {current && (
+            <div
+              ref={panel}
+              role="region"
+              aria-label="Conversa selecionada"
+              className="daily-detail"
+              key={current.key}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && !document.querySelector('dialog[open]')) close();
+              }}
+            >
+              <div className="flex justify-between items-center px-4 border-b border-line gap-3">
+                <span className="text-sm font-semibold">{current.client}</span>
+                <button autoFocus className="icon-button" aria-label="Voltar à fila" onClick={close}>
+                  <X size={18} />
+                </button>
+              </div>
+              {current.review && !reviewed ? (
+                <div className="p-5 text-sm space-y-4">
+                  <p>
+                    {current.incomplete
+                      ? 'Histórico parcial. Confira os enviados na caixa de origem antes de responder.'
+                      : 'Confira a data do retorno e a última mensagem enviada.'}
+                  </p>
+                  <p>{current.lastText || 'Histórico de enviados incompleto.'}</p>
+                  <button className="btn secondary" onClick={() => mark(true)}>
+                    Conferi os enviados · Abrir conversa
+                  </button>
                 </div>
-                <div className="min-w-0 divide-y divide-line">
-                  {rows.map((i) => {
-                    const open = expanded === i.key,
-                      due = day(new Date(i.due)),
-                      today = day(new Date());
-                    const link =
-                      '/unibox?' +
-                      new URLSearchParams({
-                        threadId: i.id,
-                        recovery: i.key,
-                        reason: i.reason,
-                        ...(i.review ? { review: '1' } : {}),
-                      });
-                    const change = (action: Action) => setChanging({ item: i, action });
-                    return (
-                      <div key={i.key} className="py-4 first:pt-0 last:pb-0">
-                        <div className="flex gap-3 items-start justify-between">
-                          <button
-                            className="min-w-0 text-left grow group"
-                            aria-expanded={open}
-                            onClick={() => setExpanded(open ? '' : i.key)}
-                          >
-                            <span className="flex items-center gap-2 text-sm font-semibold group-hover:text-accent">
-                              {reasons[i.reason]}
-                              <ChevronDown size={14} className={open ? 'rotate-180' : ''} />
-                            </span>
-                            <span
-                              className={
-                                'block mt-1 text-sm text-copy break-words ' + (open ? '' : 'line-clamp-2')
-                              }
-                            >
-                              {i.evidence || i.subject}
-                            </span>
-                          </button>
-                          <Link
-                            className="shrink-0 inline-flex items-center gap-1 text-sm text-accent font-semibold hover:underline"
-                            href={link}
-                          >
-                            {i.review ? 'Conferir' : 'Retomar'}
-                            <ArrowUpRight size={15} />
-                          </Link>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-2 text-xs text-muted [&>button]:min-h-8">
-                          <div className="flex items-center gap-3 max-w-full w-full lg:w-auto">
-                            {i.company && <span className="truncate text-copy">{i.contact}</span>}
-                            <span className={due < today ? 'text-ink' : ''}>
-                              {due === today ? 'Hoje' : fmt(i.due, { day: 'numeric', month: 'short' })} ·{' '}
-                              {fmt(i.due, { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </div>
-                          <button
-                            onClick={() => change('assign')}
-                            className="flex items-center gap-1 hover:text-accent"
-                          >
-                            <UserRound size={13} />
-                            {i.owner || 'Atribuir'}
-                          </button>
-                          <button
-                            onClick={() => change('snooze')}
-                            className="flex items-center gap-1 hover:text-accent"
-                          >
-                            <Clock3 size={13} />
-                            Adiar
-                          </button>
-                          <button
-                            onClick={() => change('meeting')}
-                            className="flex items-center gap-1 hover:text-accent"
-                          >
-                            <CalendarDays size={13} />
-                            Registrar reunião
-                          </button>
-                        </div>
-                        {open && (
-                          <div className="mt-4 bg-soft p-4 space-y-2 text-sm text-copy break-words">
-                            <p className="font-medium text-ink">{i.subject}</p>
-                            <p>
-                              {i.email} · {i.source === 'unibox' ? 'Unibox' : i.source.toUpperCase()}
-                              {i.received
-                                ? ' · ' + fmt(i.received, { dateStyle: 'short', timeStyle: 'short' })
-                                : ''}
-                            </p>
-                            {i.lastSent && (
-                              <p>
-                                Último envio ·{' '}
-                                {fmt(i.lastSent, { dateStyle: 'short', timeStyle: 'short' })} ·{' '}
-                                {i.lastText}
-                              </p>
-                            )}
-                            {i.incomplete && (
-                              <p>O histórico pode não incluir todas as respostas enviadas.</p>
-                            )}
-                            <Evaluate client={i.clientId} thread={i.id} item={i.key} />
-                            <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium pt-2">
-                              {(['resolved', 'dismiss', 'block'] as const).map((a) => (
-                                <button
-                                  key={a}
-                                  className={
-                                    a === 'block' ? 'text-danger hover:underline' : 'hover:underline'
-                                  }
-                                  onClick={() => change(a)}
-                                >
-                                  {labels[a]}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </article>
-            ))}
-            {groups.size > limit && (
-              <button className="btn secondary mt-5" onClick={() => setLimit(limit + 25)}>
-                Mostrar mais
-              </button>
-            )}
-          </>
-        )}
+              ) : (
+                <Conversation
+                  activeId={current.id}
+                  recovery={current}
+                  close={close}
+                  clearRecovery={() => {
+                    report('Resposta enviada.');
+                    close();
+                  }}
+                  loadThreads={async () => {
+                    refresh();
+                  }}
+                />
+              )}
+            </div>
+          )}
+        </div>
+        {tab === 'review' && client && <Results client={client} mode="review" />}
       </section>
-      {data && (tab === 'act' || tab === 'review') && (
-        <footer className="text-xs text-muted flex gap-x-5 gap-y-2 flex-wrap">
-          <span>Últimos 30 dias</span>
-          <span>
-            Conversas retomadas <b className="tabular-nums text-ink">{data.metrics.replies}</b>
-          </span>
-          <span>
-            Conversas com reunião qualificada{' '}
-            <b className="tabular-nums text-ink">{data.metrics.qualified}</b>
-          </span>
-        </footer>
-      )}
       {data && changing && (
         <Change {...changing} data={data} close={() => setChanging(undefined)} refresh={refresh} />
-      )}
-      {showImport && (
-        <HistoryImport client={client} close={() => setShowImport(false)} refresh={refresh} />
       )}
     </div>
   );
@@ -548,13 +593,13 @@ function Queue({ client, tab, setTab }: { client: string; tab: string; setTab: (
 
 export default function Dashboard() {
   const { selectedClientId, setSelectedClientId } = useClientScope();
-  const [tab, setTab] = useState('act');
+
   useEffect(() => {
     const params = new URLSearchParams(location.search);
     if (params.get('connect') && params.get('client')) {
-      setTab('radar');
+      window.location.replace('/preferences?' + params);
       setSelectedClientId(params.get('client')!);
     }
   }, [setSelectedClientId]);
-  return <Queue client={selectedClientId} tab={tab} setTab={setTab} key={selectedClientId} />;
+  return <Queue client={selectedClientId} key={selectedClientId} />;
 }

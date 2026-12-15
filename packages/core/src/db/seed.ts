@@ -202,7 +202,7 @@ export async function seedDemoData(): Promise<void> {
        'rodrigo@fintechalpha.com.br', 'Rodrigo Almeida', 'Dúvida rápida sobre infra na Fintech Alpha',
        '<demo-root-1@tryvertexcloud.com>', '<demo-reply-1@fintechalpha.com.br>', array['<demo-root-1@tryvertexcloud.com>'],
        'interested', 0.960,
-       'CTO demonstrou interesse direto e pediu horários para call de 15 min.',
+       'Rodrigo está revisando a fatura de cloud e pediu horários para amanhã.',
        'Obrigado, Rodrigo! Qual horário funciona melhor para você?',
        true, now() - interval '25 minutes'
      ) returning id`,

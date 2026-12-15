@@ -175,11 +175,13 @@ export function Outcome({
   client,
   company,
   thread,
+  booking,
   refresh,
 }: {
   client: string;
   company?: string;
   thread?: string;
+  booking?: string;
   refresh?: () => void;
 }) {
   const [key, open] = useState('');
@@ -216,7 +218,10 @@ export function Outcome({
                 evidence: form(f, 'evidence'),
                 cost: cents(f, 'cost'),
                 value: cents(f, 'value'),
-                at: (form(f, 'at') === openedAt ? new Date() : new Date(form(f, 'at'))).toISOString(),
+                at: (form(f, 'at') === openedAt && !(booking && kind === 'qualified')
+                  ? new Date()
+                  : new Date(form(f, 'at'))
+                ).toISOString(),
                 confirmed: f.has('confirmed'),
               });
               open('');
@@ -236,12 +241,20 @@ export function Outcome({
                 </select>
               </label>
               <label>
-                Data e hora local
+                {booking && kind === 'qualified' ? 'Horário da reunião' : 'Data e hora'} ·{' '}
+                {Intl.DateTimeFormat().resolvedOptions().timeZone}
                 <input
                   type="datetime-local"
                   name="at"
                   className={field}
-                  defaultValue={openedAt}
+                  key={kind === 'qualified' && booking ? 'scheduled' : 'manual'}
+                  defaultValue={
+                    kind === 'qualified' && booking
+                      ? new Date(Date.parse(booking) - new Date(booking).getTimezoneOffset() * 60000)
+                          .toISOString()
+                          .slice(0, 16)
+                      : openedAt
+                  }
                   required
                 />
               </label>

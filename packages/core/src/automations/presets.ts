@@ -1,10 +1,6 @@
 import type { AutomationDefinition, AutomationEdge } from './definition.js';
 
-export type PresetKey =
-  | 'outbound_classic'
-  | 'ab_offer_test'
-  | 'mx_icp_routing'
-  | 'cold_reactivation';
+export type PresetKey = 'outbound_classic' | 'ab_offer_test' | 'mx_icp_routing' | 'cold_reactivation';
 
 export interface AutomationPresetMeta {
   key: PresetKey;
@@ -27,12 +23,12 @@ export const AUTOMATION_PRESETS: readonly AutomationPresetMeta[] = [
   },
   {
     key: 'ab_offer_test',
-    name: 'Teste A/B de Oferta (50 / 50)',
+    name: 'Dividir tráfego (50 / 50)',
     tagline: 'Valide qual copy converte mais',
     description:
       'Divide os leads automaticamente entre abordagem de ROI direto (Ramo A) e abordagem de Estudo de Caso (Ramo B), seguido de follow-up unificado.',
     stepsCount: 8,
-    badge: 'Split A/B',
+    badge: 'Divisão de tráfego',
   },
   {
     key: 'mx_icp_routing',
@@ -187,7 +183,7 @@ export function buildPresetDefinition(key: PresetKey): AutomationDefinition {
           {
             id: 'trigger',
             type: 'trigger',
-            name: 'Entrada Teste A/B',
+            name: 'Entrada Dividir tráfego',
             position: pos(0, 0),
             data: {
               trigger: { kind: 'lead_imported', mxFilter: 'all', onlyValidated: true },
@@ -197,7 +193,7 @@ export function buildPresetDefinition(key: PresetKey): AutomationDefinition {
           {
             id: 'split_1',
             type: 'split',
-            name: 'Teste A/B — Oferta',
+            name: 'Dividir tráfego — Oferta',
             position: pos(0, 1),
             data: { percentA: 50, labelA: 'Dor / ROI', labelB: 'Estudo de Caso' },
           },

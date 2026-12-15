@@ -27,14 +27,16 @@ export default function HistoryImport({
   client,
   close,
   refresh,
+  suppliedFile,
 }: {
+  suppliedFile?: File;
   client: string;
   close: () => void;
   refresh: () => void;
 }) {
   const [data, setData] = useState<{ boxes: Box[]; jobs: Job[] }>();
   const [selected, select] = useState('');
-  const [source, setSource] = useState('imap');
+  const [source, setSource] = useState(suppliedFile ? 'csv' : 'imap');
   const [busy, setBusy] = useState(false);
   const [undo, setUndo] = useState('');
   const [error, setError] = useState('');
@@ -63,9 +65,19 @@ export default function HistoryImport({
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, ''),
     );
-    setMapping(columns.map((c) => keys.indexOf(c)));
+    let indices = columns.map((c) => keys.indexOf(c));
+    try {
+      const saved = JSON.parse(
+        localStorage.getItem('history:' + client + JSON.stringify(names)) || 'null',
+      );
+      if (Array.isArray(saved) && saved.length === columns.length) indices = saved;
+    } catch {}
+    setMapping(indices);
     setFile(input);
   }
+  useEffect(() => {
+    if (suppliedFile) void pick(suppliedFile);
+  }, [suppliedFile]);
   const [includeSent, setIncludeSent] = useState(true);
   const load = useCallback(async () => {
     try {
@@ -115,6 +127,11 @@ export default function HistoryImport({
         body: JSON.stringify({ ...payload, action, clientId: box.client_id }),
       });
       const result = await response.json();
+      if (response.ok && source === 'csv' && action === 'start') {
+        try {
+          localStorage.setItem('history:' + client + JSON.stringify(headers), JSON.stringify(mapping));
+        } catch {}
+      }
       if (!response.ok) {
         if (response.status === 409) await load();
         throw Error(result.error || 'Não foi possível atualizar a importação.');

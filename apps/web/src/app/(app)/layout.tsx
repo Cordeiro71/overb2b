@@ -8,20 +8,15 @@ import { OverAssistLoader } from '@/components/OverAssistLoader';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AuthenticatedLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default async function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   const session = await getVerifiedSession();
   if (!session) {
     redirect('/login');
   }
 
-  const orgRes = await query<{ name: string }>(
-    `select name from organizations where id = $1`,
-    [session.organizationId],
-  );
+  const orgRes = await query<{ name: string }>(`select name from organizations where id = $1`, [
+    session.organizationId,
+  ]);
   const organizationName = orgRes.rows[0]?.name || 'OverB2B';
 
   const cfg = getOverRoiConfig();
@@ -35,7 +30,7 @@ export default async function AuthenticatedLayout({
   }
 
   return (
-    <ClientProvider>
+    <ClientProvider scope={session.organizationId + '-' + session.userId}>
       <AppShell
         user={{
           name: session.name,

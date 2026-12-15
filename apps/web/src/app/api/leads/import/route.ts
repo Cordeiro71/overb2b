@@ -12,6 +12,7 @@ import { handleApiError, requireSession } from '@/lib/auth';
 const importSchema = z.object({
   clientId: z.string().min(1, 'Selecione um cliente'),
   csvText: z.string().min(5, 'Cole ou envie um CSV válido'),
+  preview: z.boolean().default(false),
   runMxDetection: z.boolean().default(true),
 });
 
@@ -21,10 +22,10 @@ export async function POST(req: Request) {
     const body = importSchema.parse(await req.json());
 
     // Confirm client belongs to organization
-    const clientRes = await query(
-      `select id from clients where id = $1 and organization_id = $2`,
-      [body.clientId, session.organizationId],
-    );
+    const clientRes = await query(`select id from clients where id = $1 and organization_id = $2`, [
+      body.clientId,
+      session.organizationId,
+    ]);
     if (clientRes.rows.length === 0) {
       return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     }
@@ -37,6 +38,52 @@ export async function POST(req: Request) {
       );
     }
 
+    // A malformed identifier must not bypass the Radar by creating an unlinked contact.
+    const withId = parsed.valid.filter((r) => r.customVars.cnpj);
+    if (withId.length) {
+      const invalid = await query(
+        `select 1 from unnest($3::text[],$4::text[]) v(email,cnpj)
+ left join leads l on l.organization_id=$1 and l.client_id=$2 and lower(l.email)=v.email
+ left join companies c on c.id=l.company_id
+ where cnpj_root_if_valid(v.cnpj) is null or c.cnpj_root<>cnpj_root_if_valid(v.cnpj) limit 1`,
+        [
+          session.organizationId,
+          body.clientId,
+          withId.map((r) => r.email),
+          withId.map((r) => r.customVars.cnpj),
+        ],
+      );
+      if (invalid.rowCount)
+        return Response.json(
+          {
+            error:
+              'Há CNPJ inválido ou diferente do vínculo atual. Corrija a planilha antes de importar.',
+          },
+          { status: 409 },
+        );
+    }
+    // Load suppression emails for this org/client
+    const suppRes = await query<{ email: string }>(
+      `select lower(email) as email from suppression_list
+       where organization_id = $1 and (client_id is null or client_id = $2)`,
+      [session.organizationId, body.clientId],
+    );
+    const suppressedSet = new Set(suppRes.rows.map((r) => r.email));
+
+    if (body.preview) {
+      const existing = await query<{ email: string }>(
+        'select lower(email) email from leads where organization_id=$1 and client_id=$2 and lower(email)=any($3::text[])',
+        [session.organizationId, body.clientId, parsed.valid.map((r) => r.email)],
+      );
+      const ready = parsed.valid.filter((r) => !suppressedSet.has(r.email));
+      const known = new Set(existing.rows.map((r) => r.email));
+      return Response.json({
+        count: ready.length,
+        known: ready.filter((r) => known.has(r.email)).length,
+        skipped: parsed.skipped,
+        suppressed: parsed.valid.length - ready.length,
+      });
+    }
     // Deduplicate DNS MX lookups by unique domain for speed
     const mxCache = new Map<string, MxLookupResult>();
     if (body.runMxDetection) {
@@ -51,14 +98,6 @@ export async function POST(req: Request) {
         results.forEach((r) => mxCache.set(r.domain, r));
       }
     }
-
-    // Load suppression emails for this org/client
-    const suppRes = await query<{ email: string }>(
-      `select lower(email) as email from suppression_list
-       where organization_id = $1 and (client_id is null or client_id = $2)`,
-      [session.organizationId, body.clientId],
-    );
-    const suppressedSet = new Set(suppRes.rows.map((r) => r.email));
 
     const importedIds: string[] = [];
     let suppressed = 0;

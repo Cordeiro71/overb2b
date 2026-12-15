@@ -5,11 +5,20 @@ import { CalendarClock } from 'lucide-react';
 import { Modal } from '@/components/ui';
 
 interface ReturnsData {
+  suggested?: string;
   owner: string;
   owners: { id: string; name: string }[];
   items: { id: string; name: string; due_at: string; action: string }[];
 }
 
+function localTime(at?: string) {
+  const d = at ? new Date(at) : new Date();
+  if (!at) {
+    d.setDate(d.getDate() + 1);
+    d.setHours(9, 0, 0, 0);
+  }
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 export function Returns({ threadId, refresh }: { threadId: string; refresh: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<ReturnsData>();
@@ -40,7 +49,7 @@ export function Returns({ threadId, refresh }: { threadId: string; refresh: () =
     return () => controller.abort();
   }, [load, open]);
 
-  async function save(body: object) {
+  async function save(body: object): Promise<void> {
     setSaving(true);
     setError('');
     try {
@@ -50,7 +59,9 @@ export function Returns({ threadId, refresh }: { threadId: string; refresh: () =
         body: JSON.stringify(body),
       });
       if (!response.ok) {
-        setError((await response.json()).error || 'Confira os dados do retorno.');
+        const info = await response.json();
+        if (info.conflict && confirm(info.error)) return await save({ ...body, confirmConflict: true });
+        setError(info.error || 'Confira os dados do retorno.');
         return;
       }
       setOpen(false);
@@ -140,10 +151,12 @@ export function Returns({ threadId, refresh }: { threadId: string; refresh: () =
               </label>
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="grid min-w-0 gap-1.5">
-                  Data e hora local
+                  {data.suggested ? 'Sugestão da conversa' : 'Lembrete interno'} ·{' '}
+                  {Intl.DateTimeFormat().resolvedOptions().timeZone}
                   <input
                     className="w-full min-w-0 border border-line px-2 py-2"
                     name="due"
+                    defaultValue={localTime(data.suggested)}
                     type="datetime-local"
                     required
                   />

@@ -202,7 +202,7 @@ async function handle(request: Request, ctx: Context) {
       'update commercial_attempts set payload=$3 where owner_id=$1 and provider=$2 and browser_hash=$4 and choice is not null',
       [ownerId, provider, encryptJson(choices), sha(cookie.get() || '')],
     );
-    return Response.redirect(cfg.appUrl + '/dashboard?connect=' + provider + '&client=' + client, 303);
+    return Response.redirect(cfg.appUrl + '/preferences?connect=' + provider + '&client=' + client, 303);
   }
   if (data.action === 'begin') return Response.json(await api.begin(base));
   if (data.action === 'confirm') {
