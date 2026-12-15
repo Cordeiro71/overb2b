@@ -6,7 +6,7 @@
 
 create table if not exists bot_idempotency_keys (
   bot_sub text not null,
-  organization_id uuid not null references organizations(id) on delete cascade,
+  organization_id bigint not null references organizations(id) on delete cascade,
   tool text not null,
   idempotency_key text not null,
   args_hash text not null,
@@ -35,8 +35,8 @@ create index if not exists idx_bot_single_use_expires
 
 create table if not exists bot_audit_logs (
   id uuid primary key default gen_random_uuid(),
-  organization_id uuid not null references organizations(id) on delete cascade,
-  client_id uuid references clients(id) on delete set null,
+  organization_id bigint not null references organizations(id) on delete cascade,
+  client_id bigint references clients(id) on delete set null,
   bot_sub text not null,
   bot_name text not null,
   actor_sub text not null,

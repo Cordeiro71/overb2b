@@ -403,7 +403,7 @@ export async function runRoutedAiCompletion(input: {
       try {
         await query(
           `insert into ai_usage_logs (
-             organization_id, client_id, payer_sub, actor_sub, kind, provider, model, key_source,
+             organization_id, client_id, payer_sub, actor_sub, kind, provider, model, source,
              input_tokens, output_tokens, cost_usd_micros, charged_credits, idempotency_key
            ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
           [

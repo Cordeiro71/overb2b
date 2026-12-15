@@ -61,13 +61,13 @@ export async function GET() {
       `select
          kind,
          model,
-         key_source,
+         source as key_source,
          count(*)::text as calls,
          coalesce(sum(cost_usd_micros), 0)::text as cost_micros
        from ai_usage_logs
        where organization_id = $1
          and created_at >= now() - interval '30 days'
-       group by kind, model, key_source
+       group by kind, model, source
        order by count(*) desc
        limit 8`,
       [session.organizationId],
