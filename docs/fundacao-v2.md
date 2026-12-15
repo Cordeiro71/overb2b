@@ -7,7 +7,7 @@ A primeira entrega organiza empresas e permite registrar retornos manuais na Uni
 1. Use uma base PostgreSQL local de teste e execute `npm run migrate` e `npm run seed`. O processo web e o worker também inicializam as migrações sob uma trava comum.
 2. Em **Leads**, importe um CSV com `email,company,cnpj`. O CNPJ completo com dígitos verificadores válidos, numérico ou alfanumérico, agrupa os contatos pela raiz dentro do cliente. A validação é estrutural. Ela não comprova situação na Receita nem vínculo do decisor. Não há associação por nome ou domínio. Reimportar preserva o vínculo existente.
 3. Na **Unibox**, abra uma conversa, escolha **Retornos** e salve uma ação com data e responsável. Confira o filtro, recarregue e conclua ou cancele. Um bloqueio no cliente cancela os lembretes daquele endereço no mesmo cliente. O bloqueio manual na visão de todos os clientes tem alcance da organização.
-4. Para medir o piloto, considerar reunião qualificada apenas quando houve presença, necessidade compatível com a oferta e próximo passo registrado. Retorno concluído não equivale a reunião realizada. A medição de reuniões e a fila Hoje ficam para a próxima etapa.
+4. Para medir o piloto, considerar reunião qualificada apenas quando houve presença, necessidade compatível com a oferta e próximo passo registrado. Retorno concluído não equivale a reunião realizada. Veja a [fila Hoje e o histórico](recuperacao-v2.md) para acompanhar reuniões e retomadas.
 
 ## Migração e proteção dos envios
 
@@ -19,7 +19,7 @@ Uma resposta humana interrompe a prospecção do contato e da empresa vinculada 
 
 ## Diagnóstico operacional
 
-- `inbox_receipts` registra coordenadas IMAP e resultado. O estado `review` indica associação ambígua. Consulte a mensagem na caixa original usando caixa, validade e UID. O processamento não associa o conteúdo nem chama a IA nesse caso. A primeira sincronização continua limitada às últimas 30 mensagens. Importação de histórico e revisão pela interface são etapas futuras.
+- `inbox_receipts` registra coordenadas IMAP e resultado. O estado `review` indica associação ambígua. Consulte a mensagem na caixa original usando caixa, validade e UID. O processamento não associa o conteúdo nem chama a IA nesse caso. A primeira sincronização continua limitada às últimas 30 mensagens. A importação histórica usa um processo separado, descrito em [Recuperação V2](recuperacao-v2.md).
 - `outreach_dispatches` registra a reserva por passo de campanha ou nó de fluxo antes do SMTP. Uma confirmação perdida deixa a reserva pendente e bloqueia nova tentativa automática na caixa. Procure o `smtp_message_id` no provedor e confronte o resultado com a conversa e a execução antes de intervir. A reconciliação é manual. O bloqueio não desfaz uma mensagem já entregue ao SMTP.
 - Se uma etapa de classificação falhar depois do registro de entrada, a resposta e a pausa já estão gravadas. Reclassifique a conversa pela Unibox. Reprocessar o mesmo evento IMAP não repete notificações ou cobranças.
 

@@ -18,7 +18,8 @@
     "seed": "npm --workspace=@overb2b/core run seed",
     "test": "npm --workspace=@overb2b/core run test",
     "typecheck": "npm --workspace=@overb2b/core run typecheck && npm --workspace=@overb2b/worker run typecheck && npm --workspace=@overb2b/web run typecheck",
-    "test:foundation": "npm run build:core && npm run build:worker && node --test apps/worker/tests/foundation.test.mjs"
+    "test:foundation": "npm run build:core && npm run build:worker && node --test apps/worker/tests/foundation.test.mjs",
+    "test:recovery": "npm run build:core && npm run build:worker && node --test apps/worker/tests/recovery.test.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

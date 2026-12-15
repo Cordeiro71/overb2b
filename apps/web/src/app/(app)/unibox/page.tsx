@@ -30,6 +30,7 @@ interface ThreadDetail extends ThreadSummary {
 }
 
 interface MessageRow {
+  historical?: boolean;
   id: string;
   direction: 'outbound' | 'inbound';
   from_email: string;
@@ -57,6 +58,12 @@ export default function UniboxPage() {
   const [showDetail, setShowDetail] = useState(false);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [recovery, setRecovery] = useState<{
+    id: string;
+    key: string;
+    reason: string;
+    review: boolean;
+  } | null>(null);
   const request = React.useRef<AbortController | null>(null);
 
   const loadThreads = useCallback(
@@ -65,6 +72,9 @@ export default function UniboxPage() {
       const controller = new AbortController();
       request.current = controller;
       const qs = new URLSearchParams();
+      const url = new URL(window.location.href);
+      const target = url.searchParams.get('threadId');
+      if (target) qs.set('threadId', target);
       if (selectedClientId) qs.set('clientId', selectedClientId);
       if (category !== 'all') qs.set('category', category);
       if (reset) {
@@ -79,13 +89,25 @@ export default function UniboxPage() {
         const { threads: list } = (await response.json()) as { threads: ThreadSummary[] };
         if (controller.signal.aborted) return;
         setThreads(list);
-        const url = new URL(window.location.href);
-        const target = url.searchParams.get('threadId');
         if (target) {
+          const key = url.searchParams.get('recovery');
+          if (key)
+            setRecovery({
+              id: target,
+              key,
+              reason: url.searchParams.get('reason') || '',
+              review: url.searchParams.has('review'),
+            });
+          for (const param of ['recovery', 'reason', 'review']) url.searchParams.delete(param);
           url.searchParams.delete('threadId');
           window.history.replaceState(null, '', url);
         }
         const linked = list.find((t) => t.id === target);
+        if (target && !linked) {
+          setActiveId(null);
+          setFailed(true);
+          return;
+        }
         if (linked) setShowDetail(true);
         setActiveId((id) => linked?.id ?? list.find((t) => t.id === id)?.id ?? list[0]?.id ?? null);
         if (!list.length) setShowDetail(false);
@@ -160,7 +182,11 @@ export default function UniboxPage() {
                 <p className="mt-1 line-clamp-2 text-xs text-muted">{t.ai_summary || t.last_snippet}</p>
                 {t.next_due_at && (
                   <p className="mt-1 text-xs text-accent">
-                    Retorno · {new Date(t.next_due_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+                    Retorno ·{' '}
+                    {new Date(t.next_due_at).toLocaleString('pt-BR', {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    })}
                   </p>
                 )}
                 <div className="mt-2 flex items-center justify-between text-[11px] text-muted">
@@ -183,6 +209,8 @@ export default function UniboxPage() {
             <Conversation
               key={activeId}
               activeId={activeId}
+              recovery={recovery?.id === activeId ? recovery : null}
+              clearRecovery={() => setRecovery(null)}
               loadThreads={loadThreads}
               close={() => {
                 setActiveId(null);
@@ -201,14 +229,19 @@ export default function UniboxPage() {
 }
 
 function Conversation({
+  recovery,
+  clearRecovery,
   activeId,
   loadThreads,
   close,
 }: {
+  recovery: { key: string; reason: string; review: boolean } | null;
+  clearRecovery: () => void;
   activeId: string;
   loadThreads: () => Promise<void>;
   close: () => void;
 }) {
+  const [initialRecovery] = useState(recovery);
   const [detail, setDetail] = useState<ThreadDetail | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [replyText, setReplyText] = useState('');
@@ -227,13 +260,21 @@ function Conversation({
       .then((d: { thread: ThreadDetail; messages: MessageRow[] }) => {
         setDetail(d.thread);
         setMessages(d.messages);
-        setReplyText(d.thread.ai_suggested_reply || '');
+        const name = d.thread.contact_name?.trim().split(/\s+/)[0];
+        const intro = name ? `Olá, ${name}!` : 'Olá!';
+        const opening =
+          initialRecovery?.reason === 'proposal'
+            ? 'Sobre a proposta que você pediu, podemos alinhar os detalhes?'
+            : initialRecovery?.reason === 'return'
+              ? 'Estou retomando nossa conversa. Este é um bom momento para falarmos?'
+              : 'Podemos retomar nossa conversa? Qual seria o melhor próximo passo para você?';
+        setReplyText(initialRecovery ? intro + '\n\n' + opening : d.thread.ai_suggested_reply || '');
       })
       .catch(() => {
         if (!controller.signal.aborted) setNotice('Não foi possível abrir esta conversa.');
       });
     return () => controller.abort();
-  }, [activeId]);
+  }, [activeId, initialRecovery]);
 
   async function handleSendReply(e: React.FormEvent) {
     e.preventDefault();
@@ -244,7 +285,7 @@ function Conversation({
       const res = await fetch(`/api/unibox/${activeId}/reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bodyText: replyText }),
+        body: JSON.stringify({ bodyText: replyText, recoveryKey: recovery?.key }),
       });
       const data = (await res.json()) as { message?: MessageRow; simulated?: boolean; error?: string };
       if (!res.ok) {
@@ -254,10 +295,13 @@ function Conversation({
       if (data.message) {
         setMessages((prev) => [...prev, data.message!]);
       }
+      if (data.simulated) {
+        setNotice('Simulação concluída. Nenhum e-mail foi enviado.');
+        return;
+      }
       setReplyText('');
-      setNotice(
-        data.simulated ? 'Simulação concluída. Nenhum e-mail foi enviado.' : 'Resposta enviada.',
-      );
+      clearRecovery();
+      setNotice('Resposta enviada.');
       await loadThreads();
     } catch {
       setNotice('Falha de conexão. Tente novamente.');
@@ -333,7 +377,11 @@ function Conversation({
     const blocked = await fetch('/api/leads/suppression', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: detail.contact_email, clientId: detail.client_id, reason: 'unsubscribe' }),
+      body: JSON.stringify({
+        email: detail.contact_email,
+        clientId: detail.client_id,
+        reason: 'unsubscribe',
+      }),
     });
     if (!blocked.ok) {
       setNotice('Não foi possível bloquear o contato.');
@@ -436,7 +484,10 @@ function Conversation({
               }`}
             >
               <span className="font-medium">{m.from_email}</span>
-              <span>{new Date(m.sent_at).toLocaleString('pt-BR')}</span>
+              <span>
+                {m.historical && 'Histórico · '}
+                {new Date(m.sent_at).toLocaleString('pt-BR')}
+              </span>
             </div>
             <pre className="whitespace-pre-wrap font-sans leading-relaxed">{m.body_text}</pre>
           </div>
@@ -445,6 +496,14 @@ function Conversation({
 
       {/* Reply Composer */}
       <form onSubmit={handleSendReply} className="border-t border-line bg-white p-4 space-y-3">
+        {recovery && (
+          <p className="text-xs font-medium text-accent">
+            Retomada ·{' '}
+            {recovery.review
+              ? 'Confira os enviados e o contexto antes de responder.'
+              : 'Revise o rascunho antes de enviar.'}
+          </p>
+        )}
         {notice && (
           <div role="status" className="bg-soft px-3 py-2 text-xs font-medium text-copy">
             {notice}

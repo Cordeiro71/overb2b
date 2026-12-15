@@ -106,10 +106,12 @@ export async function receiveInbound(event: Inbound) {
     if (
       messageId &&
       (
-        await tx.query('select 1 from messages where mailbox_id=$1 and message_id=$2', [
-          mailboxId,
-          messageId,
-        ])
+        await tx.query(
+          `select 1 from messages where mailbox_id=$1 and message_id=$2
+          union all select 1 from recovery_entries e join recovery_imports i on i.id=e.import_id
+          where i.mailbox_id=$1 and e.message_id=$2 and i.status='applied' and e.thread_id is not null`,
+          [mailboxId, messageId],
+        )
       ).rowCount
     )
       return null;

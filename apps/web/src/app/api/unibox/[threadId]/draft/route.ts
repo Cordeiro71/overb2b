@@ -28,7 +28,7 @@ export async function POST(
     }
 
     const mRes = await query<{ direction: 'inbound' | 'outbound'; body_text: string }>(
-      `select direction, body_text from messages where thread_id = $1 order by sent_at asc`,
+      `select direction, body_text from conversation_messages where thread_id = $1 order by sent_at asc`,
       [threadId],
     );
 

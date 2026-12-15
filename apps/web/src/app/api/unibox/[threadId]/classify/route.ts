@@ -28,7 +28,7 @@ export async function POST(
     }
 
     const lastInbound = await query<{ body_text: string }>(
-      `select body_text from messages where thread_id = $1 and direction = 'inbound' order by sent_at desc limit 1`,
+      `select body_text from conversation_messages where thread_id = $1 and direction = 'inbound' order by sent_at desc limit 1`,
       [threadId],
     );
 

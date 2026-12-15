@@ -41,7 +41,7 @@ const groups = [
   {
     title: 'Operação',
     items: [
-      { href: '/dashboard', label: 'Visão geral', icon: LayoutDashboard },
+      { href: '/dashboard', label: 'Hoje', icon: LayoutDashboard },
       { href: '/unibox', label: 'Unibox', icon: Inbox },
       { href: '/leads', label: 'Leads', icon: Users },
       { href: '/campaigns', label: 'Campanhas', icon: Send },

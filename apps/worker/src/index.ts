@@ -1,3 +1,4 @@
+import { processHistoryBatch } from './history.js';
 import http from 'node:http';
 import { Queue, Worker } from 'bullmq';
 import { closePool, runMigrations } from '@overb2b/core';
@@ -60,6 +61,7 @@ async function start(): Promise<void> {
           }
           return { sent, autoRuns };
         }
+        case 'history-import': return processHistoryBatch();
         case 'imap-sync': {
           const synced = await syncAllActiveMailboxesImap();
           counters.imapMessages += synced;
@@ -99,6 +101,9 @@ async function start(): Promise<void> {
     { every: WARMUP_INTERVAL_MS },
     { name: 'warmup-tick' },
   );
+
+  await engineQueue.upsertJobScheduler('history-import-schedule',
+    { every: 15_000 }, { name: 'history-import' });
 
   // 3. Lightweight HTTP healthcheck server for Dokploy & Web dashboard status badge
   const server = http.createServer((req, res) => {

@@ -36,7 +36,7 @@ export async function GET(
     await query(`update threads set is_unread = false where id = $1`, [threadId]);
 
     const mRes = await query(
-      `select * from messages where thread_id = $1 order by sent_at asc`,
+      `select * from conversation_messages where thread_id = $1 order by sent_at asc`,
       [threadId],
     );
 

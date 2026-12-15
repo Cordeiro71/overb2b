@@ -32,6 +32,7 @@ export async function testSmtpCredentials(credentials: MailboxCredentials): Prom
 }
 
 export async function sendUniboxReplyEmail(input: {
+  messageId?:string;
   fromEmail: string;
   fromName: string;
   toEmail: string;
@@ -41,7 +42,7 @@ export async function sendUniboxReplyEmail(input: {
   inReplyTo?: string;
   references?: string[];
 }): Promise<{ messageId: string; simulated: boolean }> {
-  const messageId = generateMessageId(input.fromEmail);
+  const messageId = input.messageId || generateMessageId(input.fromEmail);
   if (String(process.env.DRY_RUN_MODE || '').toLowerCase() === 'true') {
     return { messageId, simulated: true };
   }
