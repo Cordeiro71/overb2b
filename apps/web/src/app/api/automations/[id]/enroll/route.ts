@@ -63,17 +63,9 @@ export async function POST(
          automation_id, organization_id, client_id, lead_id, status, current_node_id, next_run_at
        )
        select $1, $2, $3, l.id, 'active', 'trigger', now()
-       from leads l
+       from outreach_eligible l
        where l.organization_id = $2
          and l.client_id = $3
-         and l.status = 'active'
-         and l.validation_status in ('valid', 'catch_all')
-         and not exists (
-           select 1 from suppression_list s
-           where s.organization_id = $2
-             and (s.client_id is null or s.client_id = $3)
-             and lower(s.email) = lower(l.email)
-         )
          ${policyClause}
          ${extraClauses.join(' ')}
        order by l.created_at desc

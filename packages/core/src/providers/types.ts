@@ -36,7 +36,7 @@ export interface ProvisionedMailbox {
 
 export interface EmailVerificationResult {
   email: string;
-  status: 'valid' | 'catch_all' | 'invalid' | 'risky';
+  status: 'pending' | 'valid' | 'catch_all' | 'invalid' | 'risky';
   provider: string;
   detail?: string;
 }

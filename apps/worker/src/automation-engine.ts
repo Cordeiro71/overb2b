@@ -1,3 +1,4 @@
+import { reserveDispatch } from './dispatch.js';
 import {
   assertSafeWebhookUrl,
   buildReplyHeaders,
@@ -96,8 +97,8 @@ async function selectMailboxForAutomation(
     const res = await query<CandidateMailbox>(
       `select id, email, display_name, mx_group, credentials_enc, daily_limit, sent_today, last_sent_at
        from mailboxes
-       where id = $1 and status in ('ready', 'active') and sent_today < daily_limit`,
-      [run.assigned_mailbox_id],
+       where id = $1 and organization_id=$2 and (client_id=$3 or client_id is null) and status in ('ready', 'active') and sent_today < daily_limit`,
+      [run.assigned_mailbox_id, run.organization_id, run.client_id],
     );
     const mb = res.rows[0];
     if (mb) {
@@ -113,14 +114,14 @@ async function selectMailboxForAutomation(
     `select m.id, m.email, m.display_name, m.mx_group, m.credentials_enc, m.daily_limit, m.sent_today, m.last_sent_at
      from mailboxes m
      join automation_mailboxes am on am.mailbox_id = m.id
-     where am.automation_id = $1
+     where am.automation_id = $1 and m.organization_id=$5 and (m.client_id=$6 or m.client_id is null)
        and m.status in ('ready', 'active')
        and m.sent_today < m.daily_limit
      order by
        case when ($2::boolean or $4::text <> 'auto') and m.mx_group = $3 then 0 else 1 end asc,
        m.sent_today asc,
        coalesce(m.last_sent_at, '1970-01-01'::timestamptz) asc`,
-    [run.automation_id, run.mx_routing_enabled, targetMxGroup, preferredMxGroup],
+    [run.automation_id, run.mx_routing_enabled, targetMxGroup, preferredMxGroup, run.organization_id, run.client_id],
   );
 
   if (poolRes.rows.length === 0) {
@@ -200,7 +201,7 @@ async function finishRun(
   exitReason: string,
 ): Promise<void> {
   await withTransaction(async (tx) => {
-    await tx.query(
+    const finished = await tx.query(
       `update automation_runs
        set status = 'completed',
            outcome = $2,
@@ -211,10 +212,11 @@ async function finishRun(
            locked_by = null,
            finished_at = now(),
            updated_at = now()
-       where id = $1`,
+       where id = $1 and status in ('active','waiting')`,
       [run.run_id, outcome, exitReason],
     );
 
+    if (!finished.rowCount) return;
     await tx.query(
       `update automations
        set completed_count = completed_count + 1,
@@ -245,7 +247,8 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
          from automation_runs ar
          join automations a on a.id = ar.automation_id
          join organizations o on o.id = a.organization_id
-         join leads l on l.id = ar.lead_id
+         join leads l on l.id = ar.lead_id and l.client_id=a.client_id and l.organization_id=a.organization_id
+           and ar.client_id=a.client_id and ar.organization_id=a.organization_id
          where ar.status in ('active', 'waiting')
            and ar.next_run_at <= now()
            and ar.locked_at is null
@@ -370,7 +373,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
                    locked_at = null,
                    locked_by = null,
                    updated_at = now()
-               where id = $1`,
+               where id = $1 and status in ('active','waiting')`,
               [
                 run.run_id,
                 node.id,
@@ -493,7 +496,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
               `update automation_runs
                set status = 'active', current_node_id = $2, next_run_at = $3,
                    locked_at = null, locked_by = null, updated_at = now()
-               where id = $1`,
+               where id = $1 and status in ('active','waiting')`,
               [run.run_id, node.id, nextWindow.toISOString()],
             );
             parked = true;
@@ -513,7 +516,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
               `update automation_runs
                set status = 'active', current_node_id = $2, next_run_at = $3,
                    locked_at = null, locked_by = null, updated_at = now()
-               where id = $1`,
+               where id = $1 and status in ('active','waiting')`,
               [run.run_id, node.id, retryAt.toISOString()],
             );
             parked = true;
@@ -551,7 +554,28 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
             ? buildReplySubject(rendered.subject)
             : rendered.subject;
 
+          if (run.lead_status === 'replied') {
+            await finishRun(run, 'replied', 'lead_replied');
+            parked = true;
+            break;
+          }
+          const reservation = await reserveDispatch({
+            kind: 'flow', id: run.run_id, step: node.id, worker: WORKER_ID,
+            organizationId: run.organization_id, clientId: run.client_id, leadId: run.lead_id,
+            email: run.lead_email, mailboxId: mailbox.id,
+          });
+          if (!reservation) {
+            await query(
+              `update automation_runs set locked_at=null,locked_by=null,current_node_id=$3,
+                 last_error='Envio retido. Confira a elegibilidade e as reservas de envio.',
+                 next_run_at=now()+interval '15 minutes'
+               where id=$1 and locked_by=$2`, [run.run_id, WORKER_ID, node.id],
+            );
+            parked = true;
+            break;
+          }
           const sendRes = await sendPlainTextEmail({
+            messageId: reservation.messageId,
             fromEmail: mailbox.email,
             fromName: mailbox.display_name,
             toEmail: run.lead_email,
@@ -568,6 +592,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
           refsChain = Array.from(new Set([...refsChain, rootMsgId, sendRes.messageId]));
 
           await withTransaction(async (tx) => {
+            await tx.query('update outreach_dispatches set sent_at=now() where action_key=$1', [reservation.key]);
             await tx.query(
               `update mailboxes
                set sent_today = sent_today + 1, sent_total = sent_total + 1,
@@ -578,9 +603,9 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
 
             const existingThread = await tx.query<{ id: string }>(
               `select id from threads
-               where organization_id = $1 and mailbox_id = $2 and root_message_id = $3
+               where organization_id = $1 and mailbox_id = $2 and root_message_id = $3 and client_id=$4
                limit 1`,
-              [run.organization_id, mailbox.id, rootMsgId],
+              [run.organization_id, mailbox.id, rootMsgId, run.client_id],
             );
             let threadId = existingThread.rows[0]?.id;
             if (!threadId) {
@@ -661,7 +686,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
                locked_at = null,
                locked_by = null,
                updated_at = now()
-           where id = $1`,
+           where id = $1 and status in ('active','waiting')`,
           [run.run_id, currNodeId, assignedMailboxId, rootMsgId, lastMsgId, refsChain, nextJitter.toISOString()],
         );
       }
@@ -725,7 +750,7 @@ export async function notifyAutomationLeadReplied(
              current_node_id = $2,
              next_run_at = now(),
              updated_at = now()
-         where id = $1`,
+         where id = $1 and status in ('active','waiting') and waiting_for_reply`,
         [r.id, nextId],
       );
     } else if (r.stop_on_reply) {

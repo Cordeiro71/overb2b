@@ -1,3 +1,4 @@
+import { reserveDispatch } from './dispatch.js';
 import {
   buildReplyHeaders,
   buildReplySubject,
@@ -111,10 +112,10 @@ async function selectMailboxForLead(
     const res = await query<CandidateMailbox>(
       `select id, email, display_name, mx_group, credentials_enc, daily_limit, sent_today, last_sent_at
        from mailboxes
-       where id = $1
+       where id = $1 and organization_id=$2 and (client_id=$3 or client_id is null)
          and status in ('ready', 'active')
          and sent_today < daily_limit`,
-      [item.assigned_mailbox_id],
+      [item.assigned_mailbox_id, item.organization_id, item.client_id],
     );
     const mb = res.rows[0];
     if (!mb) return null;
@@ -129,14 +130,14 @@ async function selectMailboxForLead(
     `select m.id, m.email, m.display_name, m.mx_group, m.credentials_enc, m.daily_limit, m.sent_today, m.last_sent_at
      from mailboxes m
      join campaign_mailboxes cm on cm.mailbox_id = m.id
-     where cm.campaign_id = $1
+     where cm.campaign_id = $1 and m.organization_id=$4 and (m.client_id=$5 or m.client_id is null)
        and m.status in ('ready', 'active')
        and m.sent_today < m.daily_limit
      order by
        case when $2::boolean and m.mx_group = $3 then 0 else 1 end asc,
        m.sent_today asc,
        coalesce(m.last_sent_at, '1970-01-01'::timestamptz) asc`,
-    [item.campaign_id, item.mx_routing_enabled, leadMxGroup],
+    [item.campaign_id, item.mx_routing_enabled, leadMxGroup, item.organization_id, item.client_id],
   );
 
   for (const mb of poolRes.rows) {
@@ -173,20 +174,12 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
          from campaign_leads cl
          join campaigns c on c.id = cl.campaign_id
          join organizations o on o.id = c.organization_id
-         join leads l on l.id = cl.lead_id
+         join outreach_eligible l on l.id = cl.lead_id and l.client_id=c.client_id and l.organization_id=c.organization_id
          where cl.status in ('queued', 'in_progress')
            and cl.next_send_at <= now()
            and cl.locked_at is null
            and c.status = 'active'
            and coalesce(o.overroi_account_status, 'active') <> 'blocked'
-           and l.status = 'active'
-           and l.validation_status in ('valid', 'catch_all')
-           and not exists (
-             select 1 from suppression_list s
-             where s.organization_id = c.organization_id
-               and (s.client_id is null or s.client_id = c.client_id)
-               and lower(s.email) = lower(l.email)
-           )
          order by cl.next_send_at asc
          limit $1
          for update of cl skip locked
@@ -330,7 +323,21 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         ? buildReplySubject(rendered.subject)
         : rendered.subject;
 
+      const reservation = await reserveDispatch({
+        kind: 'campaign', id: item.campaign_lead_id, step: item.current_step, worker: WORKER_ID,
+        organizationId: item.organization_id, clientId: item.client_id, leadId: item.lead_id,
+        email: item.lead_email, mailboxId: mailbox.id,
+      });
+      if (!reservation) {
+        await query(
+          `update campaign_leads set locked_at=null,locked_by=null,next_send_at=now()+interval '15 minutes',
+             last_error='Envio retido. Confira a elegibilidade e as reservas de envio.'
+           where id=$1 and locked_by=$2`, [item.campaign_lead_id, WORKER_ID],
+        );
+        continue;
+      }
       const sendResult = await sendPlainTextEmail({
+        messageId: reservation.messageId,
         fromEmail: mailbox.email,
         fromName: mailbox.display_name,
         toEmail: item.lead_email,
@@ -347,6 +354,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
       );
 
       await withTransaction(async (tx) => {
+        await tx.query('update outreach_dispatches set sent_at=now() where action_key=$1', [reservation.key]);
         // 1. Update mailbox counters
         await tx.query(
           `update mailboxes
@@ -363,9 +371,9 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         // 2. Upsert Unibox thread & store outbound message
         const existingThread = await tx.query<{ id: string }>(
           `select id from threads
-           where organization_id = $1 and mailbox_id = $2 and root_message_id = $3
+           where organization_id = $1 and mailbox_id = $2 and root_message_id = $3 and client_id=$4
            limit 1`,
-          [item.organization_id, mailbox.id, newRootId],
+          [item.organization_id, mailbox.id, newRootId, item.client_id],
         );
 
         let threadId = existingThread.rows[0]?.id;
@@ -436,7 +444,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
                  locked_by = null,
                  last_error = null,
                  updated_at = now()
-             where id = $1`,
+             where id = $1 and status in ('queued','in_progress')`,
             [
               item.campaign_lead_id,
               mailbox.id,
@@ -460,7 +468,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
                  locked_by = null,
                  last_error = null,
                  updated_at = now()
-             where id = $1`,
+             where id = $1 and status in ('queued','in_progress')`,
             [
               item.campaign_lead_id,
               mailbox.id,

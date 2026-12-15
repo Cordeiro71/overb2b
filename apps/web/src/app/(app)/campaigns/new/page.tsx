@@ -35,8 +35,6 @@ export default function NewCampaignPage() {
   const [name, setName] = useState('');
   const [mxRoutingEnabled, setMxRoutingEnabled] = useState(true);
   const [plainTextOnly, setPlainTextOnly] = useState(true);
-  const [stopOnReply, setStopOnReply] = useState(true);
-  const [stopOnDomainReply, setStopOnDomainReply] = useState(true);
   const [minDelayMinutes, setMinDelayMinutes] = useState(4);
   const [maxDelayMinutes, setMaxDelayMinutes] = useState(13);
   const [sendWindowStart, setSendWindowStart] = useState('08:30');
@@ -133,8 +131,8 @@ export default function NewCampaignPage() {
           name,
           mxRoutingEnabled,
           plainTextOnly,
-          stopOnReply,
-          stopOnDomainReply,
+          stopOnReply: true,
+          stopOnDomainReply: true,
           minDelayMinutes,
           maxDelayMinutes,
           sendWindowStart,
@@ -299,22 +297,9 @@ export default function NewCampaignPage() {
                 </p>
               </div>
             </label>
-            <label className="flex items-center gap-2 text-xs font-medium text-copy">
-              <input
-                type="checkbox"
-                checked={stopOnReply}
-                onChange={(e) => setStopOnReply(e.target.checked)}
-              />
-              Parar sequência automaticamente quando o lead responder
-            </label>
-            <label className="flex items-center gap-2 text-xs font-medium text-copy">
-              <input
-                type="checkbox"
-                checked={stopOnDomainReply}
-                onChange={(e) => setStopOnDomainReply(e.target.checked)}
-              />
-              Pausar colegas da mesma empresa (domínio) quando alguém responder
-            </label>
+            <p className="text-xs text-muted">
+              Uma resposta pausa a prospecção do contato e dos colegas vinculados à mesma raiz de CNPJ.
+            </p>
           </div>
         </div>
 

@@ -117,7 +117,7 @@ async function recordBotAudit(
        ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         ctx.tenantId,
-        ctx.spaceId && isUuid(ctx.spaceId) ? ctx.spaceId : null,
+        ctx.spaceId && isDatabaseId(ctx.spaceId) ? ctx.spaceId : null,
         ctx.claims.act.sub,
         ctx.claims.act.name,
         ctx.claims.sub,
@@ -132,9 +132,9 @@ async function recordBotAudit(
   }
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function isUuid(v: string | undefined | null): v is string {
-  return Boolean(v && UUID_RE.test(v));
+const ID_RE = /^[1-9][0-9]{0,17}$/;
+function isDatabaseId(v: string | undefined | null): v is string {
+  return Boolean(v && ID_RE.test(v));
 }
 
 function capRole(
@@ -196,7 +196,7 @@ async function resolveTenant(
   }
 
   if (spaceId && spaceId !== 'default') {
-    if (!isUuid(spaceId)) {
+    if (!isDatabaseId(spaceId)) {
       throw new BotError('not_found');
     }
     const spaceCheck = await query<{ id: string }>(
@@ -230,7 +230,7 @@ async function listSpaces(_claims: BotClaims, tenant: BotTenant): Promise<BotSpa
 
 async function resolveDefaultClientId(tenantId: string, spaceId?: string): Promise<string> {
   if (spaceId && spaceId !== 'default') {
-    if (!isUuid(spaceId)) throw new BotError('not_found');
+    if (!isDatabaseId(spaceId)) throw new BotError('not_found');
     const res = await query<{ id: string }>(
       `select id from clients where id = $1 and organization_id = $2 limit 1`,
       [spaceId, tenantId],
@@ -239,9 +239,12 @@ async function resolveDefaultClientId(tenantId: string, spaceId?: string): Promi
     return res.rows[0].id;
   }
   const first = await query<{ id: string }>(
-    `select id from clients where organization_id = $1 order by created_at asc limit 1`,
+    `select id from clients where organization_id = $1 order by created_at asc limit 2`,
     [tenantId],
   );
+  if (first.rows.length > 1) {
+    throw new BotError('refused', { message: 'Selecione o cliente antes de criar o contato.' });
+  }
   if (!first.rows[0]) {
     throw new BotError('refused', { message: 'Crie pelo menos um cliente antes de usar esta ação.' });
   }
@@ -295,7 +298,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
       additionalProperties: false,
       required: ['id'],
       properties: {
-        id: { type: 'string', format: 'uuid' },
+        id: { type: 'string', maxLength: 18, pattern: ID_RE.source },
       },
     },
     async execute(ctx) {
@@ -365,7 +368,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
       additionalProperties: false,
       required: ['id'],
       properties: {
-        id: { type: 'string', format: 'uuid' },
+        id: { type: 'string', maxLength: 18, pattern: ID_RE.source },
       },
     },
     async execute(ctx) {
@@ -408,7 +411,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
                 daily_limit, sent_today, sent_total, bounce_rate, dns_score, warmup_enabled, warmup_score
          from mailboxes
          where organization_id = $1
-           and ($2::uuid is null or client_id = $2)
+           and ($2::bigint is null or client_id = $2)
            and ($3::text is null or status = $3)
          order by created_at desc
          limit 100`,
@@ -445,7 +448,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
         `select id, client_id, email, first_name, last_name, company, role_title, mx_provider, validation_status, status, created_at
          from leads
          where organization_id = $1
-           and ($2::uuid is null or client_id = $2)
+           and ($2::bigint is null or client_id = $2)
            and ($3::text is null or status = $3)
          order by created_at desc
          limit $4`,
@@ -485,7 +488,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
 
       const res = await query(
         `insert into leads (organization_id, client_id, email, first_name, last_name, company, role_title, mx_provider, validation_status, status)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, 'valid', 'active')
+         values ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', 'active')
          on conflict (organization_id, client_id, lower(email))
          do update set
            first_name = coalesce(excluded.first_name, leads.first_name),
@@ -532,7 +535,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
         `select id, client_id, name, status, mx_routing_enabled, plain_text_only, created_at
          from campaigns
          where organization_id = $1
-           and ($2::uuid is null or client_id = $2)
+           and ($2::bigint is null or client_id = $2)
            and ($3::text is null or status = $3)
          order by created_at desc
          limit 100`,
@@ -557,16 +560,16 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
       additionalProperties: false,
       required: ['id', 'status'],
       properties: {
-        id: { type: 'string', format: 'uuid' },
+        id: { type: 'string', maxLength: 18, pattern: ID_RE.source },
         status: { type: 'string', enum: ['active', 'paused'] },
       },
     },
     async execute(ctx) {
       const res = await query(
         `update campaigns set status = $3, updated_at = now()
-         where id = $1 and organization_id = $2
+         where id = $1 and organization_id = $2 and ($4::bigint is null or client_id=$4)
          returning id, name, status`,
-        [String(ctx.args.id), ctx.tenantId, String(ctx.args.status)],
+        [String(ctx.args.id), ctx.tenantId, String(ctx.args.status), ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null],
       );
       if (!res.rows[0]) throw new BotError('not_found');
       await recordBotAudit(ctx, 'campaigns_set_status', 'outbound', 'ok');
@@ -598,7 +601,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
         `select id, client_id, name, status, enrolled_count, completed_count, goal_count, created_at
          from automations
          where organization_id = $1
-           and ($2::uuid is null or client_id = $2)
+           and ($2::bigint is null or client_id = $2)
            and ($3::text is null or status = $3)
          order by updated_at desc
          limit 100`,
@@ -623,16 +626,16 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
       additionalProperties: false,
       required: ['id', 'status'],
       properties: {
-        id: { type: 'string', format: 'uuid' },
+        id: { type: 'string', maxLength: 18, pattern: ID_RE.source },
         status: { type: 'string', enum: ['active', 'paused'] },
       },
     },
     async execute(ctx) {
       const res = await query(
         `update automations set status = $3, updated_at = now()
-         where id = $1 and organization_id = $2
+         where id = $1 and organization_id = $2 and ($4::bigint is null or client_id=$4)
          returning id, name, status`,
-        [String(ctx.args.id), ctx.tenantId, String(ctx.args.status)],
+        [String(ctx.args.id), ctx.tenantId, String(ctx.args.status), ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null],
       );
       if (!res.rows[0]) throw new BotError('not_found');
       await recordBotAudit(ctx, 'automations_set_status', 'outbound', 'ok');
@@ -669,7 +672,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
         `select id, client_id, contact_email, contact_name, subject, ai_category, ai_confidence, ai_summary, is_unread, last_message_at
          from threads
          where organization_id = $1
-           and ($2::uuid is null or client_id = $2)
+           and ($2::bigint is null or client_id = $2)
            and ($3::text is null or ai_category = $3)
          order by last_message_at desc
          limit $4`,
@@ -695,7 +698,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
       additionalProperties: false,
       required: ['thread_id'],
       properties: {
-        thread_id: { type: 'string', format: 'uuid' },
+        thread_id: { type: 'string', maxLength: 18, pattern: ID_RE.source },
         instruction: { type: 'string', maxLength: 400 },
       },
     },
@@ -709,10 +712,10 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
       }>(
         `select t.id, t.client_id, t.contact_name, l.company as lead_company
          from threads t
-         left join leads l on l.id = t.lead_id
-         where t.id = $1 and t.organization_id = $2
+         left join leads l on l.id=t.lead_id and l.client_id=t.client_id and l.organization_id=t.organization_id
+         where t.id=$1 and t.organization_id=$2 and ($3::bigint is null or t.client_id=$3)
          limit 1`,
-        [threadId, ctx.tenantId],
+        [threadId, ctx.tenantId, ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null],
       );
       const thread = tRes.rows[0];
       if (!thread) throw new BotError('not_found');
@@ -785,7 +788,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
            coalesce(sum(warmup_sent), 0)::text as warmup_sent
          from daily_stats
          where organization_id = $1
-           and ($2::uuid is null or client_id = $2)
+           and ($2::bigint is null or client_id = $2)
            and stat_date >= current_date - interval '30 days'`,
         [ctx.tenantId, clientFilter],
       );

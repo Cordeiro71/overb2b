@@ -1,3 +1,4 @@
+import { enrollImports } from '@/lib/enroll-imports';
 import { z } from 'zod';
 import { lookupMxProvider, query, verifyEmailAddress } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
@@ -25,15 +26,16 @@ export async function POST(req: Request) {
       `select id, email
        from leads
        where organization_id = $1
-         and (validation_status = 'pending' or mx_provider = 'unknown')
+         and validation_status = 'pending' and status = 'active'
          ${clientClause}
-       order by created_at desc
+       order by validated_at asc nulls first, id
        limit $2`,
       params,
     );
 
     let validated = 0;
-    let validCount = 0;
+    const validIds: string[] = [];
+    const providers = new Set<string>();
     let invalidCount = 0;
 
     for (const lead of res.rows) {
@@ -58,19 +60,17 @@ export async function POST(req: Request) {
       );
 
       validated += 1;
-      if (verif.status === 'valid' || verif.status === 'catch_all') validCount += 1;
+      providers.add(verif.provider);
+      if (verif.status === 'valid') validIds.push(lead.id);
       if (verif.status === 'invalid') invalidCount += 1;
     }
 
+    await enrollImports(session.organizationId, validIds);
     return Response.json({
       validated,
-      validCount,
+      validCount: validIds.length,
       invalidCount,
-      providerUsed: settings.millionVerifierApiKey
-        ? 'millionverifier'
-        : settings.reoonApiKey
-          ? 'reoon'
-          : 'native_dns',
+      providerUsed: [...providers].join(', '),
     });
   } catch (err) {
     return handleApiError(err);

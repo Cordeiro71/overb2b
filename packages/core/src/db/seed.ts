@@ -122,21 +122,21 @@ export async function seedDemoData(): Promise<void> {
   // Sample leads across Google, Microsoft, and BR SMB
   const lead1 = await query<{ id: string }>(
     `insert into leads (organization_id, client_id, email, first_name, last_name, company, role_title, mx_host, mx_provider, validation_status, validation_provider, validated_at, status)
-     values ($1, $2, 'rodrigo@fintechalpha.com.br', 'Rodrigo', 'Almeida', 'Fintech Alpha', 'CTO', 'aspmx.l.google.com', 'google', 'valid', 'native_dns', now(), 'replied')
+     values ($1, $2, 'rodrigo@fintechalpha.com.br', 'Rodrigo', 'Almeida', 'Fintech Alpha', 'CTO', 'aspmx.l.google.com', 'google', 'pending', 'native_dns', now(), 'replied')
      returning id`,
     [orgId, c1Id],
   );
   const lead2 = await query<{ id: string }>(
     `insert into leads (organization_id, client_id, email, first_name, last_name, company, role_title, mx_host, mx_provider, validation_status, validation_provider, validated_at, status)
-     values ($1, $2, 'carla.mendes@industrialtop.com.br', 'Carla', 'Mendes', 'Industrial Top', 'Diretora de Operações', 'industrialtop-com-br.mail.protection.outlook.com', 'microsoft', 'valid', 'native_dns', now(), 'replied')
+     values ($1, $2, 'carla.mendes@industrialtop.com.br', 'Carla', 'Mendes', 'Industrial Top', 'Diretora de Operações', 'industrialtop-com-br.mail.protection.outlook.com', 'microsoft', 'pending', 'native_dns', now(), 'replied')
      returning id`,
     [orgId, c2Id],
   );
   await query(
     `insert into leads (organization_id, client_id, email, first_name, last_name, company, role_title, mx_host, mx_provider, validation_status, validation_provider, validated_at, status)
      values
-       ($1, $2, 'thiago@agenciapulse.com.br', 'Thiago', 'Costa', 'Agência Pulse', 'Sócio', 'aspmx.l.google.com', 'google', 'valid', 'native_dns', now(), 'active'),
-       ($1, $2, 'fernanda@padariacentral.com.br', 'Fernanda', 'Lima', 'Grupo Central', 'Diretora', 'mx.a.locaweb.com.br', 'other', 'valid', 'native_dns', now(), 'active')`,
+       ($1, $2, 'thiago@agenciapulse.com.br', 'Thiago', 'Costa', 'Agência Pulse', 'Sócio', 'aspmx.l.google.com', 'google', 'pending', 'native_dns', now(), 'active'),
+       ($1, $2, 'fernanda@padariacentral.com.br', 'Fernanda', 'Lima', 'Grupo Central', 'Diretora', 'mx.a.locaweb.com.br', 'other', 'pending', 'native_dns', now(), 'active')`,
     [orgId, c1Id],
   );
 
@@ -203,7 +203,7 @@ export async function seedDemoData(): Promise<void> {
        '<demo-root-1@tryvertexcloud.com>', '<demo-reply-1@fintechalpha.com.br>', array['<demo-root-1@tryvertexcloud.com>'],
        'interested', 0.960,
        'CTO demonstrou interesse direto e pediu horários para call de 15 min.',
-       'Excelente, Rodrigo! Tenho disponibilidade amanhã às 10h30 ou às 15h (horário de Brasília). Qual desses horários fica melhor para te enviar o convite?',
+       'Obrigado, Rodrigo! Qual horário funciona melhor para você?',
        true, now() - interval '25 minutes'
      ) returning id`,
     [orgId, c1Id, mb1.rows[0].id, lead1.rows[0].id, camp1.rows[0].id],

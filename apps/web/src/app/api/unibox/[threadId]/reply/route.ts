@@ -38,14 +38,18 @@ export async function POST(
       `select t.id, t.mailbox_id, t.contact_email, t.subject, t.root_message_id, t.last_message_id, t.references_chain,
               m.email as mailbox_email, m.display_name, m.credentials_enc
        from threads t
-       join mailboxes m on m.id = t.mailbox_id
-       where t.id = $1 and t.organization_id = $2`,
+       join mailboxes m on m.id = t.mailbox_id and m.organization_id=t.organization_id
+         and (m.client_id is null or m.client_id=t.client_id)
+       where t.id = $1 and t.organization_id = $2 and t.client_id is not null
+         and t.ai_category not in ('unsubscribe','bounce')
+         and not exists (select 1 from suppression_list s where s.organization_id=t.organization_id
+           and (s.client_id is null or s.client_id=t.client_id) and lower(s.email)=lower(t.contact_email))`,
       [threadId, session.organizationId],
     );
 
     const thread = tRes.rows[0];
     if (!thread) {
-      return Response.json({ error: 'Conversa não encontrada.' }, { status: 404 });
+      return Response.json({ error: 'Conversa indisponível ou contato bloqueado.' }, { status: 404 });
     }
 
     const credentials = decryptJson<MailboxCredentials>(thread.credentials_enc);

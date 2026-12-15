@@ -70,6 +70,9 @@ export async function POST(req: Request) {
     const session = await requireSession();
     const body = createCampaignSchema.parse(await req.json());
 
+    const client = await query('select 1 from clients where id=$1 and organization_id=$2',
+      [body.clientId, session.organizationId]);
+    if (!client.rowCount) return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     const result = await withTransaction(async (tx) => {
       const campRes = await tx.query<{ id: string }>(
         `insert into campaigns (
@@ -115,9 +118,9 @@ export async function POST(req: Request) {
       for (const mbId of body.mailboxIds) {
         await tx.query(
           `insert into campaign_mailboxes (campaign_id, mailbox_id)
-           select $1, id from mailboxes where id = $2 and organization_id = $3
+           select $1, id from mailboxes where id = $2 and organization_id = $3 and (client_id is null or client_id = $4)
            on conflict do nothing`,
-          [campaignId, mbId, session.organizationId],
+          [campaignId, mbId, session.organizationId, body.clientId],
         );
       }
 
@@ -126,17 +129,9 @@ export async function POST(req: Request) {
         const enrollRes = await tx.query(
           `insert into campaign_leads (campaign_id, lead_id, current_step, status, next_send_at)
            select $1, l.id, 1, 'queued', now()
-           from leads l
+           from outreach_eligible l
            where l.organization_id = $2
              and l.client_id = $3
-             and l.status = 'active'
-             and l.validation_status in ('valid', 'catch_all')
-             and not exists (
-               select 1 from suppression_list s
-               where s.organization_id = $2
-                 and (s.client_id is null or s.client_id = $3)
-                 and lower(s.email) = lower(l.email)
-             )
            on conflict (campaign_id, lead_id) do nothing`,
           [campaignId, session.organizationId, body.clientId],
         );

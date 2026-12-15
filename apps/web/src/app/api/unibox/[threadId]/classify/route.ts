@@ -43,7 +43,7 @@ export async function POST(
 
     await query(
       `update threads
-       set ai_category = $2, ai_confidence = $3, ai_summary = $4, ai_suggested_reply = coalesce($5, ai_suggested_reply), updated_at = now()
+       set ai_category = $2, ai_confidence = $3, ai_summary = $4, ai_suggested_reply = $5, updated_at = now()
        where id = $1`,
       [threadId, triage.category, triage.confidence, triage.summary, triage.suggestedReply],
     );

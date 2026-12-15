@@ -924,14 +924,9 @@ export function FlowSettingsPanel({
           />
           Plain-Text puro (sem pixel de abertura)
         </label>
-        <label className="flex items-center gap-2 font-medium text-copy">
-          <input
-            type="checkbox"
-            checked={settings.stopOnReply}
-            onChange={(e) => onChange({ stopOnReply: e.target.checked })}
-          />
-          Parar cadência ao receber resposta
-        </label>
+        <p className="text-muted">
+          Uma resposta pausa os envios ao contato e à empresa vinculada pelo CNPJ.
+        </p>
       </div>
 
       <div className="grid grid-cols-2 gap-2">

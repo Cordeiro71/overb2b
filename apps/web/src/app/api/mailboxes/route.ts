@@ -72,6 +72,10 @@ export async function POST(req: Request) {
   try {
     const session = await requireSession();
     const body = createMailboxSchema.parse(await req.json());
+    if (body.clientId && !(await query(
+      'select 1 from clients where id=$1 and organization_id=$2',
+      [body.clientId, session.organizationId],
+    )).rowCount) return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     const email = body.email.trim().toLowerCase();
     const domain = extractDomainFromEmail(email);
 

@@ -35,6 +35,8 @@ export async function runMigrations(): Promise<string[]> {
   const applied: string[] = [];
 
   try {
+    // The web app and worker can boot together. Serialize schema discovery and application.
+    await client.query("select pg_advisory_lock(hashtext('overb2b:schema'))");
     await client.query(`
       create table if not exists schema_migrations (
         version text primary key,
@@ -65,7 +67,11 @@ export async function runMigrations(): Promise<string[]> {
       }
     }
   } finally {
-    client.release();
+    try {
+      await client.query("select pg_advisory_unlock(hashtext('overb2b:schema'))");
+    } finally {
+      client.release();
+    }
   }
 
   return applied;

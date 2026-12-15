@@ -7,7 +7,7 @@ colors:
   muted: "#666666"
   soft: "#f2f2f1"
   line: "#dededc"
-  accent: "#1a7a4c"
+  accent: "#0369a1"
   warning: "#855b10"
   danger: "#a13b32"
   info: "#356b8c"
@@ -22,7 +22,7 @@ Quem gerencia várias contas precisa identificar o cliente ativo, comparar resul
 ## Cores
 
 Use as variáveis de `src/app/globals.css` e as classes do Tailwind correspondentes. Combine `text-ink` com `bg-canvas` e reserve `text-muted` para contexto secundário.
-Use verde para foco, seleção e sucesso. Identifique avisos e erros com texto além da cor, como “Aquecendo” e “Pausada (Bounce)”.
+Use o azul do OverB2B para foco e seleção. Reserve verde para sucesso. Identifique avisos e erros com texto além da cor, como “Aquecendo” e “Pausada (Bounce)”.
 
 ## Tipografia
 

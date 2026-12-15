@@ -92,7 +92,7 @@ export async function verifyNativeMxSyntax(email: string): Promise<EmailVerifica
 
   return {
     email: clean,
-    status: 'valid',
+    status: 'pending',
     provider: 'native_dns',
     detail: `mx:${mx.provider}`,
   };

@@ -6,6 +6,7 @@ import {
 } from '@overb2b/core';
 
 export interface SendPlainTextEmailInput {
+  messageId?: string;
   fromEmail: string;
   fromName: string;
   toEmail: string;
@@ -58,7 +59,7 @@ export async function verifySmtpConnection(credentials: MailboxCredentials): Pro
 export async function sendPlainTextEmail(
   input: SendPlainTextEmailInput,
 ): Promise<SendResult> {
-  const messageId = generateMessageId(input.fromEmail);
+  const messageId = input.messageId ?? generateMessageId(input.fromEmail);
   const dryRun = String(process.env.DRY_RUN_MODE || '').toLowerCase() === 'true';
 
   if (dryRun) {

@@ -58,7 +58,14 @@ function parseJsonLoose<T>(raw: string): T | null {
   }
 }
 
-function heuristicTriage(subject: string, bodyText: string, fromEmail: string): TriageResult {
+// The Unibox does not have calendar availability, even when the provider returns a polished draft.
+export function withoutUnverifiedTime(text: string): string {
+  return /\b(?:[01]?\d|2[0-3])(?:h(?:[0-5]\d)?|:[0-5]\d|\s*(?:horas|am|pm))\b/i.test(text)
+    ? 'Obrigado pelo retorno! Qual dia e horário funcionam melhor para você?'
+    : text;
+}
+
+export function heuristicTriage(subject: string, bodyText: string, fromEmail: string): TriageResult {
   const bounce = analyzeInboundEmail({ fromEmail, subject, bodyText });
   if (bounce.isBounce) {
     return {
@@ -119,7 +126,7 @@ function heuristicTriage(subject: string, bodyText: string, fromEmail: string): 
       confidence: 0.9,
       summary: 'Lead demonstrou interesse direto em avançar para conversa/reunião.',
       suggestedReply:
-        'Excelente! Obrigado pelo retorno. Tenho disponibilidade amanhã às 10h ou às 15h (horário de Brasília) para uma conversa rápida de 15 minutos. Algum desses horários funciona bem para você?',
+        'Obrigado pelo retorno! Que dia e horário funcionam melhor para uma conversa de 15 minutos?',
       engine: 'heuristic',
     };
   }
@@ -180,7 +187,7 @@ export async function triageInboundEmail(input: {
     'category deve ser uma destas opções: interested, info_requested, ooo, not_interested, unsubscribe, bounce, unclassified.',
     'confidence deve ser um número entre 0 e 1.',
     'summary deve estar em português (máx. 140 caracteres).',
-    'Se category for interested ou info_requested, escreva suggestedReply em português natural, curto e objetivo (texto puro, sem assinatura fictícia). Caso contrário retorne string vazia.',
+    'Sem acesso à agenda, nunca ofereça ou confirme horários. Pergunte pela disponibilidade. Se category for interested ou info_requested, escreva suggestedReply em português natural, curto e objetivo (texto puro, sem assinatura fictícia). Caso contrário retorne string vazia.',
   ].join('\n');
 
   const userPrompt = [
@@ -225,7 +232,8 @@ export async function triageInboundEmail(input: {
         category: parsed.category as AiTriageCategory,
         confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0.82)),
         summary: (parsed.summary || 'Classificado via roteamento de IA OverRoi ID').slice(0, 220),
-        suggestedReply: parsed.suggestedReply?.trim() || null,
+        suggestedReply: parsed.suggestedReply?.trim() && ['interested','info_requested'].includes(parsed.category)
+          ? withoutUnverifiedTime(parsed.suggestedReply.trim()) : null,
         engine: routed.engine,
         model: routed.model,
         provider: routed.provider,
@@ -260,7 +268,7 @@ export async function draftUniboxReply(input: {
     .join('\n\n');
 
   const systemPrompt =
-    'Você é um especialista sênior em vendas consultivas B2B no Brasil. Escreva respostas curtas, humanas, diretas e em texto puro (plain-text) em português do Brasil. Sem bullet points excessivos, sem clichês robóticos e sem assinatura inventada. Termine com uma chamada simples para o próximo passo.';
+    'Você é um especialista sênior em vendas consultivas B2B no Brasil. Escreva respostas curtas, humanas, diretas e em texto puro (plain-text) em português do Brasil. Sem bullet points excessivos, sem clichês robóticos e sem assinatura inventada. Não ofereça nem confirme horários. Pergunte pela disponibilidade. Termine com uma chamada simples para o próximo passo.';
 
   const userPrompt = [
     input.leadName ? `Nome do lead: ${input.leadName}` : '',
@@ -295,7 +303,7 @@ export async function draftUniboxReply(input: {
 
   if (routed.ok && routed.text) {
     return {
-      draft: routed.text,
+      draft: withoutUnverifiedTime(routed.text),
       engine: routed.engine,
       model: routed.model,
       provider: routed.provider,
@@ -304,7 +312,7 @@ export async function draftUniboxReply(input: {
 
   const greeting = input.leadName ? `Olá ${input.leadName},` : 'Olá,';
   return {
-    draft: `${greeting}\n\nObrigado pelo retorno! Faz total sentido conversarmos rapidamente para alinhar como podemos ajudar${input.company ? ` a ${input.company}` : ''}.\n\nVocê tem 15 minutos amanhã às 10h ou às 14h30? Se preferir outro horário, é só me avisar.\n\nAbraço!`,
+    draft: `${greeting}\n\nObrigado pelo retorno! Faz total sentido conversarmos rapidamente para alinhar como podemos ajudar${input.company ? ` a ${input.company}` : ''}.\n\nQual seria um bom dia e horário para você?\n\nAbraço!`,
     engine: 'heuristic',
   };
 }

@@ -16,6 +16,8 @@ interface LeadRow {
   mx_host: string | null;
   mx_provider: string;
   validation_status: string;
+  cnpj_root: string | null;
+  outreach_paused_at: string | null;
   status: string;
 }
 
@@ -73,7 +75,7 @@ export default function LeadsPage() {
 
   const [suppEmail, setSuppEmail] = useState('');
   const [suppItems, setSuppItems] = useState<
-    Array<{ id: string; email: string; reason: string; created_at: string }>
+    Array<{ id: string; email: string; client_name: string | null; reason: string; created_at: string }>
   >([]);
 
   const load = useCallback(async () => {
@@ -130,7 +132,7 @@ export default function LeadsPage() {
       setImportOpen(false);
       setCsvText('');
       setBanner(
-        `Importação concluída: ${data.imported} leads adicionados com MX detectado (${data.suppressed} bloqueados por opt-out, ${data.skipped} inválidos/duplicados ignorados).`,
+        `Importação concluída: ${data.imported} leads adicionados (${data.suppressed} bloqueados por opt-out, ${data.skipped} inválidos/duplicados ignorados).`,
       );
       await load();
     } catch {
@@ -155,10 +157,14 @@ export default function LeadsPage() {
         invalidCount?: number;
         providerUsed?: string;
       };
-      setBanner(
+      if (!res.ok) throw new Error();
+      setBanner(!data.validated ? 'Nenhum endereço pendente.' : data.providerUsed === 'native_dns' ?
+        'O DNS só confirma o domínio. Configure MillionVerifier ou Reoon para validar os endereços antes do envio.' :
         `Validação (${data.providerUsed}): ${data.validated} checados → ${data.validCount} válidos, ${data.invalidCount} inválidos.`,
       );
       await load();
+    } catch {
+      setBanner('Não foi possível validar os contatos. Tente novamente.');
     } finally {
       setValidating(false);
     }
@@ -166,7 +172,7 @@ export default function LeadsPage() {
 
   async function openSuppression() {
     setSuppOpen(true);
-    const res = await fetch('/api/leads/suppression');
+    const res = await fetch('/api/leads/suppression' + (selectedClientId ? '?clientId=' + selectedClientId : ''));
     const data = (await res.json()) as { items: typeof suppItems };
     setSuppItems(data.items || []);
   }
@@ -176,7 +182,7 @@ export default function LeadsPage() {
     await fetch('/api/leads/suppression', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: suppEmail, reason: 'manual' }),
+      body: JSON.stringify({ email: suppEmail, clientId: selectedClientId || null, reason: 'manual' }),
     });
     setSuppEmail('');
     await openSuppression();
@@ -301,6 +307,8 @@ export default function LeadsPage() {
                     </td>
                     <td data-label="Empresa e cargo" className="px-4 py-3.5">
                       <p className="font-medium text-ink">{l.company || '—'}</p>
+                      {l.cnpj_root && <p className="text-xs text-muted">Raiz CNPJ {l.cnpj_root}</p>}
+                      {l.outreach_paused_at && <p className="text-xs text-warning">Prospecção pausada</p>}
                       <p className="text-xs text-muted">{l.role_title || ''}</p>
                     </td>
                     <td data-label="Cliente" className="px-4 py-3.5 text-xs text-copy">
@@ -353,7 +361,7 @@ export default function LeadsPage() {
         open={importOpen}
         onClose={() => setImportOpen(false)}
         title="Importar leads"
-        subtitle="Aceita vírgula ou ponto-e-vírgula (Excel BR). Detectamos o provedor MX automaticamente."
+        subtitle="Separe por vírgula ou ponto e vírgula. A coluna opcional cnpj agrupa contatos da mesma empresa. Valide os e-mails para habilitar o envio."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleImport} className="space-y-4">
@@ -429,7 +437,7 @@ export default function LeadsPage() {
         open={suppOpen}
         onClose={() => setSuppOpen(false)}
         title="Lista de supressão"
-        subtitle="Nenhum e-mail listado aqui volta a receber disparos em nenhuma campanha."
+        subtitle={selectedClientId ? "O bloqueio vale para o cliente selecionado. A lista inclui bloqueios gerais." : "O bloqueio vale para todos os clientes desta organização."}
       >
         <form onSubmit={addSuppression} className="mb-4 flex gap-2">
           <input
@@ -454,7 +462,7 @@ export default function LeadsPage() {
           ) : (
             suppItems.map((item) => (
               <div key={item.id} className="flex items-center justify-between px-4 py-2.5 text-xs">
-                <span className="font-medium text-ink">{item.email}</span>
+                <span className="font-medium text-ink">{item.email} · {item.client_name || 'Todos os clientes'}</span>
                 <Badge variant="danger">{item.reason}</Badge>
               </div>
             ))

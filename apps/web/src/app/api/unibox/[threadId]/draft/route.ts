@@ -18,7 +18,7 @@ export async function POST(
     }>(
       `select t.id, t.client_id, t.contact_name, l.company as lead_company
        from threads t
-       left join leads l on l.id = t.lead_id
+       left join leads l on l.id=t.lead_id and l.client_id=t.client_id and l.organization_id=t.organization_id
        where t.id = $1 and t.organization_id = $2`,
       [threadId, session.organizationId],
     );

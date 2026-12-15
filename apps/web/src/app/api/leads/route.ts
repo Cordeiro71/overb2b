@@ -45,9 +45,10 @@ export async function GET(req: Request) {
     }
 
     const res = await query(
-      `select l.*, c.name as client_name
+      `select l.*, c.name as client_name, co.cnpj_root, co.outreach_paused_at
        from leads l
-       join clients c on c.id = l.client_id
+       join clients c on c.id = l.client_id and c.organization_id = l.organization_id
+       left join companies co on co.id=l.company_id
        where ${clauses.join(' and ')}
        order by l.created_at desc
        limit 250`,
@@ -81,6 +82,9 @@ export async function POST(req: Request) {
   try {
     const session = await requireSession();
     const body = createLeadSchema.parse(await req.json());
+    const client = await query('select 1 from clients where organization_id=$1 and id=$2',
+      [session.organizationId, body.clientId]);
+    if (!client.rowCount) return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     const email = body.email.trim().toLowerCase();
     const domain = extractDomainFromEmail(email);
     const mx = await lookupMxProvider(domain);
@@ -111,7 +115,7 @@ export async function POST(req: Request) {
         body.phone?.trim() || null,
         mx.mxHost,
         mx.provider,
-        mx.mxHost ? 'valid' : 'invalid',
+        mx.mxHost ? 'pending' : 'invalid',
       ],
     );
 

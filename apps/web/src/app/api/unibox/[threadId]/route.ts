@@ -24,7 +24,7 @@ export async function GET(
        from threads t
        left join clients c on c.id = t.client_id
        join mailboxes m on m.id = t.mailbox_id
-       left join leads l on l.id = t.lead_id
+       left join leads l on l.id=t.lead_id and l.client_id=t.client_id and l.organization_id=t.organization_id
        where t.id = $1 and t.organization_id = $2`,
       [threadId, session.organizationId],
     );

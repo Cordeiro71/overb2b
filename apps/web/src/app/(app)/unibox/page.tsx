@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Archive, ArrowLeft, Ban, Inbox, RefreshCw, Send, Sparkles, Wand2 } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
+import { Returns } from './Returns';
 import { AiCategoryBadge } from '@/components/ui';
 
 interface ThreadSummary {
@@ -19,9 +20,11 @@ interface ThreadSummary {
   is_unread: boolean;
   last_snippet: string | null;
   last_message_at: string;
+  next_due_at: string | null;
 }
 
 interface ThreadDetail extends ThreadSummary {
+  client_id: string | null;
   lead_company: string | null;
   lead_role: string | null;
 }
@@ -38,6 +41,7 @@ interface MessageRow {
 
 const FILTER_TABS = [
   { id: 'all', label: 'Todas' },
+  { id: 'returns', label: 'Retornos' },
   { id: 'interested', label: 'Interessados' },
   { id: 'info_requested', label: 'Pediram informações' },
   { id: 'ooo', label: 'Ausente' },
@@ -154,6 +158,11 @@ export default function UniboxPage() {
                 </div>
                 <p className="mt-0.5 truncate text-xs font-medium text-copy">{t.subject}</p>
                 <p className="mt-1 line-clamp-2 text-xs text-muted">{t.ai_summary || t.last_snippet}</p>
+                {t.next_due_at && (
+                  <p className="mt-1 text-xs text-accent">
+                    Retorno · {new Date(t.next_due_at).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}
+                  </p>
+                )}
                 <div className="mt-2 flex items-center justify-between text-[11px] text-muted">
                   <span>{t.client_name || t.mailbox_email}</span>
                   <span>{new Date(t.last_message_at).toLocaleDateString('pt-BR')}</span>
@@ -317,11 +326,19 @@ function Conversation({
 
   async function handleOptOut() {
     if (!detail) return;
-    await fetch('/api/leads/suppression', {
+    if (!detail.client_id) {
+      setNotice('Vincule a conversa a um cliente antes de bloquear o contato.');
+      return;
+    }
+    const blocked = await fetch('/api/leads/suppression', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: detail.contact_email, reason: 'unsubscribe' }),
+      body: JSON.stringify({ email: detail.contact_email, clientId: detail.client_id, reason: 'unsubscribe' }),
     });
+    if (!blocked.ok) {
+      setNotice('Não foi possível bloquear o contato.');
+      return;
+    }
     await fetch(`/api/unibox/${detail.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -368,6 +385,7 @@ function Conversation({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {detail.client_id && <Returns threadId={detail.id} refresh={loadThreads} />}
           <button
             disabled={classifying}
             onClick={handleReclassify}

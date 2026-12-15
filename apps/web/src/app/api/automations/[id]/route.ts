@@ -166,7 +166,9 @@ export async function PATCH(
         for (const mbId of body.mailboxIds) {
           await tx.query(
             `insert into automation_mailboxes (automation_id, mailbox_id)
-             select $1, id from mailboxes where id = $2 and organization_id = $3
+             select $1, m.id from mailboxes m join automations a on a.id=$1
+             where m.id=$2 and m.organization_id=$3 and a.organization_id=$3
+               and (m.client_id is null or m.client_id=a.client_id)
              on conflict do nothing`,
             [id, mbId, session.organizationId],
           );

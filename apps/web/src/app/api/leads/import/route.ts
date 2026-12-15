@@ -1,3 +1,4 @@
+import { enrollImports } from '@/lib/enroll-imports';
 import { z } from 'zod';
 import {
   extractDomainFromEmail,
@@ -59,7 +60,7 @@ export async function POST(req: Request) {
     );
     const suppressedSet = new Set(suppRes.rows.map((r) => r.email));
 
-    let imported = 0;
+    const importedIds: string[] = [];
     let suppressed = 0;
     const mxCounts: Record<string, number> = { google: 0, microsoft: 0, zoho: 0, other: 0, unknown: 0 };
 
@@ -72,23 +73,27 @@ export async function POST(req: Request) {
       const domain = extractDomainFromEmail(row.email);
       const mx = mxCache.get(domain);
       const mxProvider = mx?.provider ?? 'unknown';
-      const validationStatus = mx ? (mx.mxHost ? 'valid' : 'invalid') : 'pending';
+      const validationStatus = mx ? (mx.mxHost ? 'pending' : 'invalid') : 'pending';
       mxCounts[mxProvider] = (mxCounts[mxProvider] || 0) + 1;
 
-      await query(
+      const saved = await query<{ id: string }>(
         `insert into leads (
            organization_id, client_id, email, first_name, last_name, company, role_title, website, phone,
-           custom_vars, mx_host, mx_provider, validation_status, validation_provider, validated_at
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15)
+           custom_vars, mx_host, mx_provider, validation_status, validation_provider, validated_at, imported_at
+         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, now())
          on conflict (organization_id, client_id, lower(email))
          do update set
+           imported_at = now(),
+           custom_vars = case when leads.company_id is null and excluded.custom_vars ? 'cnpj'
+                              then leads.custom_vars || jsonb_build_object('cnpj', excluded.custom_vars->>'cnpj')
+                              else leads.custom_vars end,
            first_name = coalesce(excluded.first_name, leads.first_name),
            last_name = coalesce(excluded.last_name, leads.last_name),
            company = coalesce(excluded.company, leads.company),
            role_title = coalesce(excluded.role_title, leads.role_title),
            mx_host = coalesce(excluded.mx_host, leads.mx_host),
            mx_provider = case when excluded.mx_provider <> 'unknown' then excluded.mx_provider else leads.mx_provider end,
-           updated_at = now()`,
+           updated_at = now() returning id`,
         [
           session.organizationId,
           body.clientId,
@@ -107,42 +112,13 @@ export async function POST(req: Request) {
           mx ? new Date().toISOString() : null,
         ],
       );
-      imported += 1;
+      importedIds.push(saved.rows[0].id);
     }
 
-    // Auto-enroll newly imported valid leads into active 'lead_imported' visual automations for this client
-    const activeAutos = await query<{ id: string }>(
-      `select id from automations
-       where organization_id = $1 and client_id = $2 and status = 'active' and trigger_kind = 'lead_imported'`,
-      [session.organizationId, body.clientId],
-    );
-    for (const auto of activeAutos.rows) {
-      const enrolledRes = await query(
-        `insert into automation_runs (
-           automation_id, organization_id, client_id, lead_id, status, current_node_id, next_run_at
-         )
-         select $1, $2, $3, l.id, 'active', 'trigger', now()
-         from leads l
-         where l.organization_id = $2
-           and l.client_id = $3
-           and l.status = 'active'
-           and l.validation_status in ('valid', 'catch_all')
-           and not exists (
-             select 1 from automation_runs ar where ar.automation_id = $1 and ar.lead_id = l.id
-           )
-         returning id`,
-        [auto.id, session.organizationId, body.clientId],
-      );
-      if ((enrolledRes.rowCount || 0) > 0) {
-        await query(
-          `update automations set entered_count = entered_count + $2, updated_at = now() where id = $1`,
-          [auto.id, enrolledRes.rowCount],
-        );
-      }
-    }
+    await enrollImports(session.organizationId, importedIds);
 
     return Response.json({
-      imported,
+      imported: importedIds.length,
       skipped: parsed.skipped,
       suppressed,
       mxBreakdown: mxCounts,
