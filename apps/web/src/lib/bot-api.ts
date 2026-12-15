@@ -1,0 +1,836 @@
+import {
+  BotError,
+  createBotApi,
+  type BotClaims,
+  type BotSpaceInfo,
+  type BotTenant,
+  type ConsumeApproval,
+  type IdempotencyStore,
+} from '@overroi/connect/bot';
+import { connectKeys } from '@overroi/connect/target';
+import { defineTool, type BotTool, type BotToolContext } from '@overroi/connect/tools';
+import {
+  draftUniboxReply,
+  getOverRoiConfig,
+  lookupMxProvider,
+  query,
+} from '@overb2b/core';
+import { ensureDbReady } from './auth';
+
+const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
+function postgresIdempotencyStore(): IdempotencyStore {
+  return {
+    async claim({ botSub, tenantId, tool, idempotencyKey, argsHash, nowMs }) {
+      await ensureDbReady();
+      const expiresAt = new Date(nowMs + IDEMPOTENCY_TTL_MS).toISOString();
+
+      await query(
+        `delete from bot_idempotency_keys
+         where bot_sub = $1 and organization_id = $2 and tool = $3 and idempotency_key = $4
+           and expires_at <= now()`,
+        [botSub, tenantId, tool, idempotencyKey],
+      );
+
+      const inserted = await query<{ idempotency_key: string }>(
+        `insert into bot_idempotency_keys (
+           bot_sub, organization_id, tool, idempotency_key, args_hash, status, expires_at
+         ) values ($1, $2, $3, $4, $5, 'in_progress', $6)
+         on conflict (bot_sub, organization_id, tool, idempotency_key) do nothing
+         returning idempotency_key`,
+        [botSub, tenantId, tool, idempotencyKey, argsHash, expiresAt],
+      );
+
+      if (inserted.rows.length > 0) {
+        return { state: 'fresh' };
+      }
+
+      const existing = await query<{
+        args_hash: string;
+        status: 'in_progress' | 'completed';
+        status_code: number | null;
+        response_body: string | null;
+      }>(
+        `select args_hash, status, status_code, response_body
+         from bot_idempotency_keys
+         where bot_sub = $1 and organization_id = $2 and tool = $3 and idempotency_key = $4
+         limit 1`,
+        [botSub, tenantId, tool, idempotencyKey],
+      );
+
+      const row = existing.rows[0];
+      if (!row) return { state: 'busy' };
+      if (row.args_hash !== argsHash) return { state: 'mismatch' };
+      if (row.status === 'completed' && row.status_code !== null && row.response_body !== null) {
+        return { state: 'replay', status: row.status_code, body: row.response_body };
+      }
+      return { state: 'busy' };
+    },
+
+    async complete({ botSub, tenantId, tool, idempotencyKey, status, body, nowMs }) {
+      const expiresAt = new Date(nowMs + IDEMPOTENCY_TTL_MS).toISOString();
+      await query(
+        `update bot_idempotency_keys
+         set status = 'completed', status_code = $5, response_body = $6, expires_at = $7, updated_at = now()
+         where bot_sub = $1 and organization_id = $2 and tool = $3 and idempotency_key = $4`,
+        [botSub, tenantId, tool, idempotencyKey, status, body, expiresAt],
+      );
+    },
+
+    async release({ botSub, tenantId, tool, idempotencyKey }) {
+      await query(
+        `delete from bot_idempotency_keys
+         where bot_sub = $1 and organization_id = $2 and tool = $3 and idempotency_key = $4
+           and status = 'in_progress'`,
+        [botSub, tenantId, tool, idempotencyKey],
+      );
+    },
+  };
+}
+
+function postgresSingleUseStore(namespace: 'approval' | 'jti'): ConsumeApproval {
+  return async (id: string, expiresAtMs: number): Promise<boolean> => {
+    await ensureDbReady();
+    const expiresAt = new Date(Math.max(expiresAtMs, Date.now() + 60_000)).toISOString();
+    const res = await query<{ token_id: string }>(
+      `insert into bot_single_use_tokens (namespace, token_id, expires_at)
+       values ($1, $2, $3)
+       on conflict (namespace, token_id) do nothing
+       returning token_id`,
+      [namespace, id, expiresAt],
+    );
+    await query(`delete from bot_single_use_tokens where expires_at < now()`).catch(() => {});
+    return res.rows.length > 0;
+  };
+}
+
+async function recordBotAudit(
+  ctx: BotToolContext,
+  toolName: string,
+  risk: string,
+  outcome: string,
+): Promise<void> {
+  try {
+    await query(
+      `insert into bot_audit_logs (
+         organization_id, client_id, bot_sub, bot_name, actor_sub, client_sub, tool, risk, outcome
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        ctx.tenantId,
+        ctx.spaceId && isUuid(ctx.spaceId) ? ctx.spaceId : null,
+        ctx.claims.act.sub,
+        ctx.claims.act.name,
+        ctx.claims.sub,
+        ctx.claims.client_sub ?? null,
+        toolName,
+        risk,
+        outcome,
+      ],
+    );
+  } catch {
+    // Best-effort local audit
+  }
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUuid(v: string | undefined | null): v is string {
+  return Boolean(v && UUID_RE.test(v));
+}
+
+function capRole(
+  localRole: 'owner' | 'admin' | 'member',
+  relation: 'self' | 'team' | 'agency' | undefined,
+): string {
+  if (relation === 'agency') return 'agency';
+  if (relation === 'team') return 'member';
+  return localRole;
+}
+
+/**
+ * Resolves the OverB2B organization (`tenantId`) and verifies that:
+ * 1. `claims.client_sub` maps to an organization owner (or client payer).
+ * 2. `claims.sub` (responsible human) already exists in `users` with `overroi_sub = claims.sub`
+ *    and belongs to that organization (never creates users during a bot call!).
+ * 3. If `spaceId` is supplied, it MUST belong to that same organization (else `404 not_found`).
+ */
+async function resolveTenant(
+  claims: BotClaims,
+  spaceId: string | undefined,
+): Promise<BotTenant | null> {
+  await ensureDbReady();
+  const clientSub = claims.client_sub?.trim();
+  const actorSub = claims.sub?.trim();
+  if (!clientSub || !actorSub) return null;
+
+  const orgRes = await query<{ id: string }>(
+    `select id from organizations
+     where owner_overroi_sub = $1
+     order by created_at asc
+     limit 1`,
+    [clientSub],
+  );
+  let orgId = orgRes.rows[0]?.id ?? null;
+
+  if (!orgId) {
+    const viaClient = await query<{ organization_id: string }>(
+      `select organization_id from clients
+       where payer_overroi_sub = $1
+       order by created_at asc
+       limit 1`,
+      [clientSub],
+    );
+    orgId = viaClient.rows[0]?.organization_id ?? null;
+  }
+
+  if (!orgId) return null;
+
+  const userRes = await query<{ role: 'owner' | 'admin' | 'member'; is_active: boolean }>(
+    `select role, is_active from users
+     where organization_id = $1 and overroi_sub = $2
+     limit 1`,
+    [orgId, actorSub],
+  );
+  const member = userRes.rows[0];
+  if (!member || !member.is_active) {
+    return null;
+  }
+
+  if (spaceId && spaceId !== 'default') {
+    if (!isUuid(spaceId)) {
+      throw new BotError('not_found');
+    }
+    const spaceCheck = await query<{ id: string }>(
+      `select id from clients where id = $1 and organization_id = $2 limit 1`,
+      [spaceId, orgId],
+    );
+    if (spaceCheck.rows.length === 0) {
+      throw new BotError('not_found');
+    }
+  }
+
+  return {
+    tenantId: orgId,
+    role: capRole(member.role, claims.actor_relation),
+  };
+}
+
+async function listSpaces(_claims: BotClaims, tenant: BotTenant): Promise<BotSpaceInfo[]> {
+  await ensureDbReady();
+  const res = await query<{ id: string; name: string }>(
+    `select id, name from clients
+     where organization_id = $1 and status <> 'archived'
+     order by created_at asc`,
+    [tenant.tenantId],
+  );
+  if (res.rows.length === 0) {
+    return [{ id: 'default', name: 'Espaço Principal', role: tenant.role }];
+  }
+  return res.rows.map((c) => ({ id: c.id, name: c.name, role: tenant.role }));
+}
+
+async function resolveDefaultClientId(tenantId: string, spaceId?: string): Promise<string> {
+  if (spaceId && spaceId !== 'default') {
+    if (!isUuid(spaceId)) throw new BotError('not_found');
+    const res = await query<{ id: string }>(
+      `select id from clients where id = $1 and organization_id = $2 limit 1`,
+      [spaceId, tenantId],
+    );
+    if (!res.rows[0]) throw new BotError('not_found');
+    return res.rows[0].id;
+  }
+  const first = await query<{ id: string }>(
+    `select id from clients where organization_id = $1 order by created_at asc limit 1`,
+    [tenantId],
+  );
+  if (!first.rows[0]) {
+    throw new BotError('refused', { message: 'Crie pelo menos um cliente antes de usar esta ação.' });
+  }
+  return first.rows[0].id;
+}
+
+const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
+  // ======================== CLIENTS ========================
+  defineTool({
+    name: 'clients_list',
+    title: 'Listar clientes',
+    description: 'Lista os clientes (espaços B2B) pertencentes à organização do token.',
+    area: 'clients',
+    scope: 'overb2b:clients:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'none',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+    },
+    async execute(ctx) {
+      const limit = Number(ctx.args.limit || 50);
+      const res = await query(
+        `select id, name, company_domain, industry, icp_profile, status, created_at
+         from clients
+         where organization_id = $1
+         order by created_at desc
+         limit $2`,
+        [ctx.tenantId, limit],
+      );
+      await recordBotAudit(ctx, 'clients_list', 'read', 'ok');
+      return { clients: res.rows };
+    },
+  }),
+
+  defineTool({
+    name: 'clients_get',
+    title: 'Obter cliente',
+    description: 'Retorna os detalhes de um cliente específico da organização.',
+    area: 'clients',
+    scope: 'overb2b:clients:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'none',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['id'],
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+      },
+    },
+    async execute(ctx) {
+      const id = String(ctx.args.id);
+      const res = await query(
+        `select id, name, company_domain, industry, icp_profile, status, notes, created_at
+         from clients
+         where id = $1 and organization_id = $2
+         limit 1`,
+        [id, ctx.tenantId],
+      );
+      if (!res.rows[0]) throw new BotError('not_found');
+      await recordBotAudit(ctx, 'clients_get', 'read', 'ok');
+      return { client: res.rows[0] };
+    },
+  }),
+
+  defineTool({
+    name: 'clients_create',
+    title: 'Criar cliente',
+    description: 'Cria um novo espaço de cliente B2B dentro da organização.',
+    area: 'clients',
+    scope: 'overb2b:clients:write',
+    risk: 'write',
+    idempotent: true,
+    space: 'none',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['name'],
+      properties: {
+        name: { type: 'string', minLength: 2, maxLength: 140 },
+        company_domain: { type: 'string', maxLength: 200 },
+        industry: { type: 'string', maxLength: 120 },
+        icp_profile: { type: 'string', enum: ['google', 'microsoft', 'brazil_smb', 'mixed'] },
+      },
+    },
+    async execute(ctx) {
+      const res = await query(
+        `insert into clients (organization_id, name, company_domain, industry, icp_profile)
+         values ($1, $2, $3, $4, $5)
+         returning id, name, company_domain, industry, icp_profile, status, created_at`,
+        [
+          ctx.tenantId,
+          String(ctx.args.name).trim(),
+          ctx.args.company_domain ? String(ctx.args.company_domain).trim() : null,
+          ctx.args.industry ? String(ctx.args.industry).trim() : null,
+          (ctx.args.icp_profile as string) || 'mixed',
+        ],
+      );
+      await recordBotAudit(ctx, 'clients_create', 'write', 'ok');
+      return { id: res.rows[0].id, client: res.rows[0] };
+    },
+  }),
+
+  defineTool({
+    name: 'clients_delete',
+    title: 'Excluir cliente',
+    description: 'Remove permanentemente um cliente da organização. Exige confirmação humana.',
+    area: 'clients',
+    scope: 'overb2b:clients:write',
+    risk: 'destructive',
+    idempotent: true,
+    space: 'none',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['id'],
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+      },
+    },
+    async execute(ctx) {
+      if (ctx.role === 'member') {
+        throw new BotError('forbidden', { message: 'Membro não pode excluir clientes.' });
+      }
+      const id = String(ctx.args.id);
+      const res = await query(
+        `delete from clients where id = $1 and organization_id = $2 returning id`,
+        [id, ctx.tenantId],
+      );
+      if (res.rows.length === 0) throw new BotError('not_found');
+      await recordBotAudit(ctx, 'clients_delete', 'destructive', 'ok');
+      return { deleted: true, id };
+    },
+  }),
+
+  // ======================== MAILBOXES (ZERO SECRETS!) ========================
+  defineTool({
+    name: 'mailboxes_list',
+    title: 'Listar caixas de envio',
+    description: 'Lista caixas de e-mail, saúde DNS, warmup e limites diários. Nunca retorna senhas ou credenciais SMTP/IMAP.',
+    area: 'mailboxes',
+    scope: 'overb2b:mailboxes:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'optional',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        status: { type: 'string', enum: ['warming', 'ready', 'active', 'paused_bounce', 'error'] },
+      },
+    },
+    async execute(ctx) {
+      const clientFilter = ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null;
+      const status = ctx.args.status ? String(ctx.args.status) : null;
+      const res = await query(
+        `select id, client_id, email, display_name, domain, provider, mx_group, status,
+                daily_limit, sent_today, sent_total, bounce_rate, dns_score, warmup_enabled, warmup_score
+         from mailboxes
+         where organization_id = $1
+           and ($2::uuid is null or client_id = $2)
+           and ($3::text is null or status = $3)
+         order by created_at desc
+         limit 100`,
+        [ctx.tenantId, clientFilter, status],
+      );
+      await recordBotAudit(ctx, 'mailboxes_list', 'read', 'ok');
+      return { mailboxes: res.rows };
+    },
+  }),
+
+  // ======================== LEADS ========================
+  defineTool({
+    name: 'leads_list',
+    title: 'Listar leads',
+    description: 'Lista leads B2B da organização (ou do cliente selecionado em space_id), com provedor MX e status.',
+    area: 'leads',
+    scope: 'overb2b:leads:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'optional',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        status: { type: 'string', enum: ['active', 'replied', 'bounced', 'unsubscribed'] },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+    },
+    async execute(ctx) {
+      const clientFilter = ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null;
+      const status = ctx.args.status ? String(ctx.args.status) : null;
+      const limit = Number(ctx.args.limit || 50);
+      const res = await query(
+        `select id, client_id, email, first_name, last_name, company, role_title, mx_provider, validation_status, status, created_at
+         from leads
+         where organization_id = $1
+           and ($2::uuid is null or client_id = $2)
+           and ($3::text is null or status = $3)
+         order by created_at desc
+         limit $4`,
+        [ctx.tenantId, clientFilter, status, limit],
+      );
+      await recordBotAudit(ctx, 'leads_list', 'read', 'ok');
+      return { leads: res.rows };
+    },
+  }),
+
+  defineTool({
+    name: 'leads_create',
+    title: 'Criar lead B2B',
+    description: 'Adiciona um lead B2B ao cliente e classifica automaticamente o provedor MX do domínio.',
+    area: 'leads',
+    scope: 'overb2b:leads:write',
+    risk: 'write',
+    idempotent: true,
+    space: 'optional',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['email'],
+      properties: {
+        email: { type: 'string', format: 'email', maxLength: 200 },
+        first_name: { type: 'string', maxLength: 100 },
+        last_name: { type: 'string', maxLength: 100 },
+        company: { type: 'string', maxLength: 160 },
+        role_title: { type: 'string', maxLength: 120 },
+      },
+    },
+    async execute(ctx) {
+      const targetClientId = await resolveDefaultClientId(ctx.tenantId, ctx.spaceId);
+      const email = String(ctx.args.email).trim().toLowerCase();
+      const mxRes = await lookupMxProvider(email).catch(() => ({ provider: 'unknown' as const }));
+      const mxProvider = mxRes.provider;
+
+      const res = await query(
+        `insert into leads (organization_id, client_id, email, first_name, last_name, company, role_title, mx_provider, validation_status, status)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, 'valid', 'active')
+         on conflict (organization_id, client_id, lower(email))
+         do update set
+           first_name = coalesce(excluded.first_name, leads.first_name),
+           company = coalesce(excluded.company, leads.company),
+           updated_at = now()
+         returning id, email, first_name, company, mx_provider, status`,
+        [
+          ctx.tenantId,
+          targetClientId,
+          email,
+          ctx.args.first_name ? String(ctx.args.first_name).trim() : null,
+          ctx.args.last_name ? String(ctx.args.last_name).trim() : null,
+          ctx.args.company ? String(ctx.args.company).trim() : null,
+          ctx.args.role_title ? String(ctx.args.role_title).trim() : null,
+          mxProvider,
+        ],
+      );
+      await recordBotAudit(ctx, 'leads_create', 'write', 'ok');
+      return { lead: res.rows[0] };
+    },
+  }),
+
+  // ======================== CAMPAIGNS ========================
+  defineTool({
+    name: 'campaigns_list',
+    title: 'Listar campanhas',
+    description: 'Lista campanhas rápidas de cold email da organização.',
+    area: 'campaigns',
+    scope: 'overb2b:campaigns:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'optional',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        status: { type: 'string', enum: ['draft', 'active', 'paused', 'completed'] },
+      },
+    },
+    async execute(ctx) {
+      const clientFilter = ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null;
+      const status = ctx.args.status ? String(ctx.args.status) : null;
+      const res = await query(
+        `select id, client_id, name, status, mx_routing_enabled, plain_text_only, created_at
+         from campaigns
+         where organization_id = $1
+           and ($2::uuid is null or client_id = $2)
+           and ($3::text is null or status = $3)
+         order by created_at desc
+         limit 100`,
+        [ctx.tenantId, clientFilter, status],
+      );
+      await recordBotAudit(ctx, 'campaigns_list', 'read', 'ok');
+      return { campaigns: res.rows };
+    },
+  }),
+
+  defineTool({
+    name: 'campaigns_set_status',
+    title: 'Alterar status de campanha',
+    description: 'Ativa ou pausa uma campanha de disparo externo de e-mails.',
+    area: 'campaigns',
+    scope: 'overb2b:campaigns:write',
+    risk: 'outbound',
+    idempotent: true,
+    space: 'none',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['id', 'status'],
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        status: { type: 'string', enum: ['active', 'paused'] },
+      },
+    },
+    async execute(ctx) {
+      const res = await query(
+        `update campaigns set status = $3, updated_at = now()
+         where id = $1 and organization_id = $2
+         returning id, name, status`,
+        [String(ctx.args.id), ctx.tenantId, String(ctx.args.status)],
+      );
+      if (!res.rows[0]) throw new BotError('not_found');
+      await recordBotAudit(ctx, 'campaigns_set_status', 'outbound', 'ok');
+      return { campaign: res.rows[0] };
+    },
+  }),
+
+  // ======================== AUTOMATIONS (VISUAL FLOWS) ========================
+  defineTool({
+    name: 'automations_list',
+    title: 'Listar fluxos visuais',
+    description: 'Lista fluxos de automação visual de prospecção B2B.',
+    area: 'automations',
+    scope: 'overb2b:automations:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'optional',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        status: { type: 'string', enum: ['draft', 'active', 'paused'] },
+      },
+    },
+    async execute(ctx) {
+      const clientFilter = ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null;
+      const status = ctx.args.status ? String(ctx.args.status) : null;
+      const res = await query(
+        `select id, client_id, name, status, enrolled_count, completed_count, goal_count, created_at
+         from automations
+         where organization_id = $1
+           and ($2::uuid is null or client_id = $2)
+           and ($3::text is null or status = $3)
+         order by updated_at desc
+         limit 100`,
+        [ctx.tenantId, clientFilter, status],
+      );
+      await recordBotAudit(ctx, 'automations_list', 'read', 'ok');
+      return { automations: res.rows };
+    },
+  }),
+
+  defineTool({
+    name: 'automations_set_status',
+    title: 'Ativar ou pausar fluxo visual',
+    description: 'Publica ou pausa um fluxo visual de cadência B2B (impacta envios externos).',
+    area: 'automations',
+    scope: 'overb2b:automations:write',
+    risk: 'outbound',
+    idempotent: true,
+    space: 'none',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['id', 'status'],
+      properties: {
+        id: { type: 'string', format: 'uuid' },
+        status: { type: 'string', enum: ['active', 'paused'] },
+      },
+    },
+    async execute(ctx) {
+      const res = await query(
+        `update automations set status = $3, updated_at = now()
+         where id = $1 and organization_id = $2
+         returning id, name, status`,
+        [String(ctx.args.id), ctx.tenantId, String(ctx.args.status)],
+      );
+      if (!res.rows[0]) throw new BotError('not_found');
+      await recordBotAudit(ctx, 'automations_set_status', 'outbound', 'ok');
+      return { automation: res.rows[0] };
+    },
+  }),
+
+  // ======================== UNIBOX ========================
+  defineTool({
+    name: 'unibox_threads_list',
+    title: 'Listar conversas da Unibox',
+    description: 'Lista threads recebidas na Unibox com classificação de intenção da IA.',
+    area: 'unibox',
+    scope: 'overb2b:unibox:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'optional',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        category: {
+          type: 'string',
+          enum: ['interested', 'info_requested', 'ooo', 'not_interested', 'unsubscribe', 'bounce', 'unclassified'],
+        },
+        limit: { type: 'integer', minimum: 1, maximum: 50 },
+      },
+    },
+    async execute(ctx) {
+      const clientFilter = ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null;
+      const category = ctx.args.category ? String(ctx.args.category) : null;
+      const limit = Number(ctx.args.limit || 25);
+      const res = await query(
+        `select id, client_id, contact_email, contact_name, subject, ai_category, ai_confidence, ai_summary, is_unread, last_message_at
+         from threads
+         where organization_id = $1
+           and ($2::uuid is null or client_id = $2)
+           and ($3::text is null or ai_category = $3)
+         order by last_message_at desc
+         limit $4`,
+        [ctx.tenantId, clientFilter, category, limit],
+      );
+      await recordBotAudit(ctx, 'unibox_threads_list', 'read', 'ok');
+      return { threads: res.rows };
+    },
+  }),
+
+  defineTool({
+    name: 'unibox_draft_reply',
+    title: 'Gerar rascunho de resposta IA',
+    description: 'Gera e salva um rascunho de resposta via roteamento de IA do OverRoi ID sem enviar o e-mail.',
+    area: 'unibox',
+    scope: 'overb2b:unibox:write',
+    risk: 'write',
+    cost: 'ai_credits',
+    idempotent: false,
+    space: 'none',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['thread_id'],
+      properties: {
+        thread_id: { type: 'string', format: 'uuid' },
+        instruction: { type: 'string', maxLength: 400 },
+      },
+    },
+    async execute(ctx) {
+      const threadId = String(ctx.args.thread_id);
+      const tRes = await query<{
+        id: string;
+        client_id: string | null;
+        contact_name: string | null;
+        lead_company: string | null;
+      }>(
+        `select t.id, t.client_id, t.contact_name, l.company as lead_company
+         from threads t
+         left join leads l on l.id = t.lead_id
+         where t.id = $1 and t.organization_id = $2
+         limit 1`,
+        [threadId, ctx.tenantId],
+      );
+      const thread = tRes.rows[0];
+      if (!thread) throw new BotError('not_found');
+
+      const mRes = await query<{ direction: 'inbound' | 'outbound'; body_text: string }>(
+        `select direction, body_text from messages where thread_id = $1 order by sent_at asc`,
+        [threadId],
+      );
+
+      const result = await draftUniboxReply({
+        threadHistory: mRes.rows.map((m) => ({
+          direction: m.direction,
+          bodyText: m.body_text,
+        })),
+        leadName: thread.contact_name,
+        company: thread.lead_company,
+        instruction: ctx.args.instruction ? String(ctx.args.instruction) : undefined,
+        context: {
+          organizationId: ctx.tenantId,
+          clientId: thread.client_id,
+          payerSub: ctx.claims.client_sub ?? ctx.claims.sub,
+          actorSub: ctx.claims.sub,
+        },
+      });
+
+      if (result.blocked) {
+        throw new BotError('refused', {
+          message: result.blockReason || 'Saldo de créditos de IA esgotado no OverRoi ID.',
+        });
+      }
+
+      await query(
+        `update threads set ai_suggested_reply = $2, updated_at = now() where id = $1`,
+        [threadId, result.draft],
+      );
+      await recordBotAudit(ctx, 'unibox_draft_reply', 'write', 'ok');
+      return { thread_id: threadId, draft: result.draft, engine: result.engine, model: result.model ?? null };
+    },
+  }),
+
+  // ======================== STATS ========================
+  defineTool({
+    name: 'stats_overview',
+    title: 'Resumo de métricas outbound',
+    description: 'Retorna totais de envios, respostas, leads interessados, bounces e warmup nos últimos 30 dias.',
+    area: 'stats',
+    scope: 'overb2b:stats:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'optional',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {},
+    },
+    async execute(ctx) {
+      const clientFilter = ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null;
+      const res = await query<{
+        emails_sent: string;
+        replies_received: string;
+        interested_replies: string;
+        bounces: string;
+        warmup_sent: string;
+      }>(
+        `select
+           coalesce(sum(emails_sent), 0)::text as emails_sent,
+           coalesce(sum(replies_received), 0)::text as replies_received,
+           coalesce(sum(interested_replies), 0)::text as interested_replies,
+           coalesce(sum(bounces), 0)::text as bounces,
+           coalesce(sum(warmup_sent), 0)::text as warmup_sent
+         from daily_stats
+         where organization_id = $1
+           and ($2::uuid is null or client_id = $2)
+           and stat_date >= current_date - interval '30 days'`,
+        [ctx.tenantId, clientFilter],
+      );
+      const r = res.rows[0];
+      await recordBotAudit(ctx, 'stats_overview', 'read', 'ok');
+      return {
+        period_days: 30,
+        emails_sent: Number(r?.emails_sent || 0),
+        replies_received: Number(r?.replies_received || 0),
+        interested_replies: Number(r?.interested_replies || 0),
+        bounces: Number(r?.bounces || 0),
+        warmup_sent: Number(r?.warmup_sent || 0),
+      };
+    },
+  }),
+];
+
+let cachedBotHandler: ((req: Request) => Promise<Response>) | null = null;
+
+export function getOverB2BBotApiHandler(): (req: Request) => Promise<Response> {
+  if (!cachedBotHandler) {
+    cachedBotHandler = createBotApi({
+      product: 'overb2b',
+      enabled: () => process.env.OVERB2B_BOT_API_ENABLED === 'true',
+      verify: {
+        get issuer() {
+          return getOverRoiConfig().idUrl;
+        },
+        get audience() {
+          return getOverRoiConfig().appUrl;
+        },
+        clientIds: () => getOverRoiConfig().botApiClientIds,
+        keys: (header, options) => connectKeys(getOverRoiConfig().idUrl)(header, options),
+      },
+      clientArea: true,
+      resolveTenant,
+      listSpaces,
+      idempotency: postgresIdempotencyStore(),
+      consumeApproval: postgresSingleUseStore('approval'),
+      consumeJti: postgresSingleUseStore('jti'),
+      tools: OVERB2B_BOT_TOOLS,
+      onError: (err) => {
+        console.error('[OverB2B Bot API]', err instanceof Error ? err.name : 'error');
+      },
+    });
+  }
+  return cachedBotHandler;
+}

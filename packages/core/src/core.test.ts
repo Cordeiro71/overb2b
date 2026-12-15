@@ -244,14 +244,46 @@ test('AI cold email copywriter heuristic generates plain-text Spintax copy', asy
   assert.ok(copy.bodyText.includes('{'));
 });
 
-test('OverRoi Ecosystem flags default safely OFF/env', () => {
+test('OverRoi Ecosystem flags default safely OFF/env and accept standard true/on values', () => {
   const cfg = getOverRoiConfig();
   assert.equal(cfg.oidcEnabled, false);
   assert.equal(cfg.aiKeysSource, 'env');
   assert.equal(cfg.entitlementsEnabled, false);
   assert.equal(cfg.appSwitcherEnabled, false);
   assert.equal(cfg.backchannelLogoutEnabled, false);
+  assert.equal(cfg.teamEnabled, false);
+  assert.equal(cfg.agencyEnabled, false);
+  assert.equal(cfg.overAssistEnabled, false);
+  assert.equal(cfg.botApiEnabled, false);
+  assert.deepEqual(cfg.botApiClientIds, []);
   assert.equal(cfg.productSlug, 'overb2b');
+
+  const prev = {
+    id: process.env.OVERROI_ID_ENABLED,
+    ent: process.env.OVERROI_ENTITLEMENTS,
+    bot: process.env.OVERB2B_BOT_API_ENABLED,
+    cids: process.env.OVERB2B_API_CLIENT_IDS,
+  };
+  try {
+    process.env.OVERROI_ID_ENABLED = 'on';
+    process.env.OVERROI_ENTITLEMENTS = 'on';
+    process.env.OVERB2B_BOT_API_ENABLED = 'true';
+    process.env.OVERB2B_API_CLIENT_IDS = 'overroi-bots, extra-client';
+    const enabledCfg = getOverRoiConfig();
+    assert.equal(enabledCfg.oidcEnabled, true);
+    assert.equal(enabledCfg.entitlementsEnabled, true);
+    assert.equal(enabledCfg.botApiEnabled, true);
+    assert.deepEqual(enabledCfg.botApiClientIds, ['overroi-bots', 'extra-client']);
+  } finally {
+    if (prev.id === undefined) delete process.env.OVERROI_ID_ENABLED;
+    else process.env.OVERROI_ID_ENABLED = prev.id;
+    if (prev.ent === undefined) delete process.env.OVERROI_ENTITLEMENTS;
+    else process.env.OVERROI_ENTITLEMENTS = prev.ent;
+    if (prev.bot === undefined) delete process.env.OVERB2B_BOT_API_ENABLED;
+    else process.env.OVERB2B_BOT_API_ENABLED = prev.bot;
+    if (prev.cids === undefined) delete process.env.OVERB2B_API_CLIENT_IDS;
+    else process.env.OVERB2B_API_CLIENT_IDS = prev.cids;
+  }
 });
 
 test('OpenRouter AI cost calculation handles exact usage.cost, BYOK upstream cost, and token table fallback', () => {

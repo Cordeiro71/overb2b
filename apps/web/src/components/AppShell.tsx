@@ -6,17 +6,18 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
   Building2,
+  ExternalLink,
   Flame,
   Inbox,
   LayoutDashboard,
   LogOut,
   Mail,
+  MessageSquarePlus,
   Send,
   Settings,
   ShieldCheck,
   Users,
   Workflow,
-  Zap,
 } from 'lucide-react';
 import { OverRoiAppSwitcher, type OverRoiApp } from '@overroi/id-sdk/react';
 import { useClientScope } from './ClientContext';
@@ -28,6 +29,7 @@ interface AppShellProps {
     organizationName: string;
     linkedToOverRoi?: boolean;
   };
+  idUrl?: string;
   children: React.ReactNode;
 }
 
@@ -43,7 +45,7 @@ const NAV_ITEMS = [
   { href: '/settings', label: 'Configurações', icon: Settings },
 ];
 
-export function AppShell({ user, children }: AppShellProps) {
+export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { clients, selectedClientId, setSelectedClientId } = useClientScope();
@@ -97,18 +99,19 @@ export function AppShell({ user, children }: AppShellProps) {
     router.refresh();
   }
 
+  const suggestionsUrl = `${idUrl.replace(/\/+$/, '')}/sugestoes?app=${encodeURIComponent(currentSlug)}`;
+
   return (
     <div className="flex min-h-screen bg-slate-50">
       {/* Sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 flex w-64 flex-col bg-[#0B1120] text-slate-200">
         <div className="flex h-16 items-center gap-2.5 border-b border-slate-800/80 px-5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-sm shadow-indigo-500/30">
-            <Zap className="h-5 w-5" />
-          </div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/icon.svg" alt="OverB2B" className="h-9 w-9 rounded-xl shadow-xs" />
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-base font-bold tracking-tight text-white">OverB2B</span>
-              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-indigo-300">
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-sky-300">
                 OverRoi
               </span>
             </div>
@@ -126,7 +129,7 @@ export function AppShell({ user, children }: AppShellProps) {
                 href={item.href}
                 className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
                   active
-                    ? 'bg-indigo-600 text-white shadow-xs'
+                    ? 'bg-[#0369A1] text-white shadow-xs'
                     : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
                 }`}
               >
@@ -135,6 +138,21 @@ export function AppShell({ user, children }: AppShellProps) {
               </Link>
             );
           })}
+
+          <div className="pt-3 mt-3 border-t border-slate-800/70">
+            <a
+              href={suggestionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center justify-between rounded-lg px-3 py-2 text-xs font-medium text-slate-400 transition-colors hover:bg-slate-800/70 hover:text-white"
+            >
+              <span className="flex items-center gap-2.5">
+                <MessageSquarePlus className="h-4 w-4 shrink-0" />
+                Sugestões
+              </span>
+              <ExternalLink className="h-3 w-3 opacity-60" />
+            </a>
+          </div>
         </nav>
 
         {/* Worker Live Health Pill + User Identity */}
@@ -205,7 +223,7 @@ export function AppShell({ user, children }: AppShellProps) {
             <select
               value={selectedClientId}
               onChange={(e) => setSelectedClientId(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-800 focus:border-sky-600 focus:bg-white focus:outline-none"
             >
               <option value="">Todos os clientes (Agência)</option>
               {clients.map((c) => (
@@ -230,15 +248,15 @@ export function AppShell({ user, children }: AppShellProps) {
                     'absolute right-0 mt-2 w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-lg z-40',
                   item: 'list-none',
                   link:
-                    'flex items-center justify-between rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-indigo-50 hover:text-indigo-700',
+                    'flex items-center justify-between rounded-lg px-3 py-2 text-xs font-medium text-slate-700 hover:bg-sky-50 hover:text-sky-800',
                   muted:
-                    'flex items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50/70',
+                    'flex items-center justify-between rounded-lg px-3 py-2 text-xs font-semibold text-sky-800 bg-sky-50/70',
                 }}
               />
             )}
             <Link
               href="/automations?new=1"
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-indigo-700"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#0369A1] px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-[#075985]"
             >
               <Workflow className="h-3.5 w-3.5" />
               Novo Fluxo Visual

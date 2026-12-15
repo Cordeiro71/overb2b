@@ -1,17 +1,25 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
+  Bot,
+  Building2,
   CheckCircle2,
   Cpu,
   ExternalLink,
   KeyRound,
+  Link2,
+  RefreshCw,
   Save,
   Server,
   Shield,
   Sparkles,
+  Users,
 } from 'lucide-react';
+import { OverRoiIdButton } from '@overroi/id-sdk/react';
+import '@overroi/id-sdk/assets/button.css';
 import { Badge } from '@/components/ui';
 
 interface SettingsPayload {
@@ -39,6 +47,7 @@ interface SettingsPayload {
 
 interface OverRoiStatusPayload {
   oidcEnabled: boolean;
+  oidcConfigured: boolean;
   appSwitcherEnabled: boolean;
   idUrl: string;
   productSlug: string;
@@ -58,6 +67,10 @@ interface OverRoiStatusPayload {
     modelCopy: string;
     entitlementsEnabled: boolean;
     backchannelLogoutEnabled: boolean;
+    teamEnabled: boolean;
+    agencyEnabled: boolean;
+    overAssistEnabled: boolean;
+    botApiEnabled: boolean;
   };
   usage30d?: {
     calls: number;
@@ -75,15 +88,36 @@ interface OverRoiStatusPayload {
   };
 }
 
+interface WorkspacePayload {
+  linked: boolean;
+  teamEnabled: boolean;
+  agencyEnabled: boolean;
+  payerSub: string | null;
+  credits: number | null;
+  monthlyCredits: number | null;
+  plans: Array<{ plan: string; name: string; status: string; until: string }>;
+  team: { id: string; ownerSub: string; maxMembers: number; ended: boolean } | null;
+  teamMembersCount: number;
+  agency: {
+    staff: boolean;
+    house: string | null;
+    allClients: boolean;
+    partial: boolean;
+    clients: Array<{ sub: string; label: string; since: string }>;
+  } | null;
+}
+
 const KIND_LABELS: Record<string, string> = {
   triage: 'Triagem Unibox',
   draft: 'Rascunho Unibox',
   copywriter: 'Copywriter de Fluxos',
 };
 
-export default function SettingsPage() {
+function SettingsContent() {
+  const searchParams = useSearchParams();
   const [data, setData] = useState<SettingsPayload | null>(null);
   const [overroi, setOverroi] = useState<OverRoiStatusPayload | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [orgName, setOrgName] = useState('');
   const [plan, setPlan] = useState('agency_starter');
   const [millionVerifierApiKey, setMillionVerifierApiKey] = useState('');
@@ -93,13 +127,31 @@ export default function SettingsPage() {
   const [instantlyApiKey, setInstantlyApiKey] = useState('');
   const [defaultWebhookUrl, setDefaultWebhookUrl] = useState('');
   const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  useEffect(() => {
+    if (searchParams.get('overroi_linked') === '1') {
+      setSavedMsg('Conta vinculada ao OverRoi ID com sucesso!');
+    }
+    const err = searchParams.get('overroi_error');
+    if (err) {
+      setErrorMsg(
+        err === 'identity_mismatch'
+          ? 'Esta conta OverRoi ID já está vinculada a outro usuário.'
+          : err === 'not_configured'
+            ? 'Configure OVERROI_ID_CLIENT_ID e OVERROI_ID_CLIENT_SECRET no Dokploy para concluir o vínculo.'
+            : 'Não foi possível concluir o vínculo com o OverRoi ID.',
+      );
+    }
+  }, [searchParams]);
+
   async function load() {
-    const [settingsRes, overroiRes] = await Promise.all([
+    const [settingsRes, overroiRes, wsRes] = await Promise.all([
       fetch('/api/settings'),
       fetch('/api/overroi/status'),
+      fetch('/api/overroi/workspace'),
     ]);
     const json = (await settingsRes.json()) as SettingsPayload;
     setData(json);
@@ -110,11 +162,47 @@ export default function SettingsPage() {
     if (overroiRes.ok) {
       setOverroi((await overroiRes.json()) as OverRoiStatusPayload);
     }
+    if (wsRes.ok) {
+      setWorkspace((await wsRes.json()) as WorkspacePayload);
+    }
   }
 
   useEffect(() => {
     load();
   }, []);
+
+  async function handleSyncWorkspace(action: 'sync_agency_clients' | 'sync_team_payer') {
+    setSyncing(true);
+    setSavedMsg('');
+    setErrorMsg('');
+    try {
+      const res = await fetch('/api/overroi/workspace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const body = (await res.json()) as {
+        error?: string;
+        created?: number;
+        updated?: number;
+        total?: number;
+      };
+      if (!res.ok) {
+        setErrorMsg(body.error || 'Falha na sincronização com o OverRoi ID.');
+        return;
+      }
+      if (action === 'sync_agency_clients') {
+        setSavedMsg(
+          `Clientes da Agência OverRoi sincronizados: ${body.created ?? 0} criados, ${body.updated ?? 0} atualizados.`,
+        );
+      } else {
+        setSavedMsg('Pagador da equipe OverRoi ID sincronizado na organização!');
+      }
+      await load();
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -171,31 +259,55 @@ export default function SettingsPage() {
           Configurações &amp; Ecossistema OverRoi
         </h1>
         <p className="text-sm text-slate-500">
-          A IA é controlada centralmente pelo Cofre e Roteamento do OverRoi ID. Chaves de infraestrutura
-          de e-mail ficam criptografadas (AES-256-GCM) no seu PostgreSQL self-hosted.
+          Identidade SSO, Equipes, Agência, OverAssist, Bot API e roteamento central de IA governados
+          pelo OverRoi ID.
         </p>
       </div>
 
       {savedMsg && (
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
-          <CheckCircle2 className="h-4 w-4" />
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
           {savedMsg}
         </div>
       )}
 
       {errorMsg && (
         <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
-          <AlertTriangle className="h-4 w-4" />
+          <AlertTriangle className="h-4 w-4 shrink-0" />
           {errorMsg}
         </div>
       )}
 
+      {/* Account Link CTA when logged in locally and not yet linked to OverRoi ID */}
+      {overroi?.oidcEnabled && !overroi.linkedToOverRoi && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-5 space-y-3">
+          <div className="flex items-center gap-2 text-sky-900">
+            <Link2 className="h-4 w-4 text-[#0369A1]" />
+            <h2 className="text-sm font-semibold">Vincular sua conta ao OverRoi ID</h2>
+          </div>
+          <p className="text-xs leading-relaxed text-slate-600">
+            Você entrou com e-mail e senha local. Vincule sua sessão ao seu <strong>OverRoi ID</strong>{' '}
+            para ativar login único (SSO), cobrança centralizada de créditos de IA, Equipes, Agência e
+            acesso por Bots.
+          </p>
+          <div className="max-w-xs">
+            <OverRoiIdButton
+              theme="light"
+              label="Vincular ao OverRoi ID"
+              subtitle={false}
+              divider={false}
+              href="/api/auth/overroi/link"
+            />
+          </div>
+        </div>
+      )}
+
       {/* OverRoi Ecosystem & Centralized AI Routing Card */}
-      <div className="rounded-xl border border-indigo-200 bg-white p-6 shadow-xs space-y-5">
+      <div className="rounded-xl border border-sky-200 bg-white p-6 shadow-xs space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-indigo-600" />
+              <Sparkles className="h-4 w-4 text-[#0369A1]" />
               <h2 className="text-base font-semibold text-slate-900">
                 OverRoi ID &amp; Roteamento Central de IA
               </h2>
@@ -213,7 +325,7 @@ export default function SettingsPage() {
               href={overroi.idUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-[#0369A1] hover:bg-sky-100"
             >
               Abrir OverRoi ID
               <ExternalLink className="h-3.5 w-3.5" />
@@ -266,22 +378,22 @@ export default function SettingsPage() {
 
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              SSO &amp; Governança
+              Superfícies do Ecossistema
             </p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              <Badge variant={overroi?.oidcEnabled ? 'success' : 'neutral'}>
-                {overroi?.oidcEnabled ? 'SSO OIDC On' : 'SSO Off'}
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              <Badge variant={overroi?.oidcConfigured && overroi?.oidcEnabled ? 'success' : 'warning'}>
+                {overroi?.oidcConfigured && overroi?.oidcEnabled ? 'SSO Ativo' : 'SSO Pendente'}
               </Badge>
               <Badge variant={ai?.entitlementsEnabled ? 'success' : 'neutral'}>
-                {ai?.entitlementsEnabled ? 'Créditos ID On' : 'Créditos Off'}
+                {ai?.entitlementsEnabled ? 'Créditos On' : 'Créditos Off'}
+              </Badge>
+              <Badge variant={ai?.overAssistEnabled ? 'success' : 'neutral'}>
+                {ai?.overAssistEnabled ? 'OverAssist' : 'Assist Off'}
+              </Badge>
+              <Badge variant={ai?.botApiEnabled ? 'success' : 'neutral'}>
+                {ai?.botApiEnabled ? 'Bot API' : 'Bots Off'}
               </Badge>
             </div>
-            <p className="mt-1.5 text-[11px] text-slate-500">
-              Sessão:{' '}
-              <strong>
-                {overroi?.linkedToOverRoi ? 'Vinculada ao OverRoi ID' : 'Login local'}
-              </strong>
-            </p>
           </div>
 
           <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
@@ -293,15 +405,76 @@ export default function SettingsPage() {
               <span className="text-xs font-normal text-slate-500">chamadas</span>
             </p>
             <p className="text-[11px] tabular-nums text-slate-500">
-              US$ {(usage?.costUsd ?? 0).toFixed(4)} • {usage?.chargedCredits ?? 0} créd.
+              US$ {(usage?.costUsd ?? 0).toFixed(4)} •{' '}
+              {workspace?.credits !== null && workspace?.credits !== undefined
+                ? `Saldo: ${workspace.credits} créd.`
+                : `${usage?.chargedCredits ?? 0} créd.`}
             </p>
           </div>
         </div>
 
+        {/* Teams & Agency Sync Section */}
+        {workspace?.linked && (workspace.teamEnabled || workspace.agencyEnabled) && (
+          <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Users className="h-3.5 w-3.5 text-[#0369A1]" />
+                  Equipe OverRoi ID
+                </span>
+                <Badge variant={workspace.team ? 'success' : 'neutral'}>
+                  {workspace.team ? `${workspace.teamMembersCount} membros` : 'Individual'}
+                </Badge>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Pagador de créditos resolvido:{' '}
+                <code className="font-mono text-[10px]">
+                  {workspace.payerSub ? `${workspace.payerSub.slice(0, 12)}…` : '—'}
+                </code>
+              </p>
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={() => handleSyncWorkspace('sync_team_payer')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
+                Sincronizar Pagador da Equipe
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <Building2 className="h-3.5 w-3.5 text-[#0369A1]" />
+                  Agência OverRoi ID
+                </span>
+                <Badge variant={workspace.agency?.staff ? 'success' : 'neutral'}>
+                  {workspace.agency?.staff
+                    ? `${workspace.agency.clients.length} clientes`
+                    : 'Sem perfil agência'}
+                </Badge>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Sincroniza clientes da casa e vincula cada carteira <code>payer_overroi_sub</code>.
+              </p>
+              <button
+                type="button"
+                disabled={syncing || !workspace.agency?.staff}
+                onClick={() => handleSyncWorkspace('sync_agency_clients')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
+                Importar Clientes da Agência
+              </button>
+            </div>
+          </div>
+        )}
+
         {usage && usage.breakdown.length > 0 && (
           <div className="overflow-hidden rounded-lg border border-slate-200">
             <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700">
-              <Cpu className="h-3.5 w-3.5 text-indigo-600" />
+              <Cpu className="h-3.5 w-3.5 text-[#0369A1]" />
               Detalhamento de Roteamento de IA (últimos 30 dias)
             </div>
             <table className="w-full text-left text-xs">
@@ -343,7 +516,7 @@ export default function SettingsPage() {
       <form onSubmit={handleSave} className="space-y-6">
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
           <div className="flex items-center gap-2">
-            <Shield className="h-4 w-4 text-indigo-600" />
+            <Shield className="h-4 w-4 text-[#0369A1]" />
             <h2 className="text-base font-semibold text-slate-900">Organização / Tenant</h2>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -390,7 +563,7 @@ export default function SettingsPage() {
 
         <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
           <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-indigo-600" />
+            <KeyRound className="h-4 w-4 text-[#0369A1]" />
             <h2 className="text-base font-semibold text-slate-900">
               Provedores de Infraestrutura de E-mail (Opcionais)
             </h2>
@@ -490,7 +663,7 @@ export default function SettingsPage() {
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#0369A1] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#075985] disabled:opacity-60"
             >
               <Save className="h-4 w-4" />
               {saving ? 'Salvando...' : 'Salvar Configurações'}
@@ -499,20 +672,32 @@ export default function SettingsPage() {
         </div>
       </form>
 
-      <div className="rounded-xl border border-slate-200 bg-slate-900 p-6 text-slate-200">
-        <div className="flex items-center gap-2 text-white">
-          <Server className="h-4 w-4 text-emerald-400" />
-          <h2 className="text-sm font-semibold">Arquitetura Dokploy • Ecossistema OverRoi</h2>
+      <div className="rounded-xl border border-slate-200 bg-slate-900 p-6 text-slate-200 space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-white">
+            <Server className="h-4 w-4 text-emerald-400" />
+            <h2 className="text-sm font-semibold">Arquitetura Dokploy • Ecossistema OverRoi</h2>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-sky-300">
+            <Bot className="h-3 w-3" /> /overroi/v1
+          </span>
         </div>
-        <p className="mt-2 text-xs leading-relaxed text-slate-400">
-          O OverB2B roda com 4 containers orquestrados via <code>docker-compose.yml</code>:{' '}
-          <strong>web</strong> (Next.js standalone + OIDC OverRoi ID), <strong>worker</strong>{' '}
-          (BullMQ + ImapFlow + Nodemailer + Warmup + Triagem IA via Cofre OverRoi ID),{' '}
-          <strong>postgres</strong> (PostgreSQL 16) e <strong>redis</strong> (Redis 7). Consulte{' '}
-          <code>OVERROI-ECOSISTEMA.md</code> para ativar SSO, Cofre de Chaves de IA e cobrança de
-          créditos no OverRoi ID.
+        <p className="text-xs leading-relaxed text-slate-400">
+          O OverB2B roda com 4 containers via <code>docker-compose.yml</code> (<strong>web</strong>,{' '}
+          <strong>worker</strong>, <strong>postgres</strong> e <strong>redis</strong>), integrado ao
+          OverRoi ID (SSO OIDC + Back-Channel Logout + Cofre de IA + Créditos + Equipes/Agência),
+          overlay <strong>OverAssist</strong> e porta de automação <strong>Bot API / MCP</strong> em{' '}
+          <code>/overroi/v1</code>. Consulte <code>OVERROI-ECOSISTEMA.md</code>.
         </p>
       </div>
     </div>
+  );
+}
+
+export default function SettingsPage() {
+  return (
+    <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-slate-200" />}>
+      <SettingsContent />
+    </Suspense>
   );
 }

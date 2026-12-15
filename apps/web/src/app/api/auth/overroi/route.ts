@@ -2,22 +2,37 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { safeReturnPath } from '@overroi/id-sdk';
 import { sealTransaction } from '@overroi/id-sdk/oidc';
+import { getOverRoiConfig, hasOverRoiServerCredentials } from '@overb2b/core';
 import { getSession } from '@/lib/auth';
 import {
   getOidcSealingKey,
   getOverRoiOidcClient,
   isSecureCookieEnv,
+  OIDC_LINK_COOKIE_NAME,
   OIDC_NEXT_COOKIE_NAME,
   OIDC_TX_COOKIE_NAME,
 } from '@/lib/overroi-oidc';
 
 export async function GET(req: Request) {
-  const oidc = getOverRoiOidcClient();
-  if (!oidc) {
+  const cfg = getOverRoiConfig();
+  if (!cfg.oidcEnabled) {
     return NextResponse.json(
       { error: 'Entrada via OverRoi ID desabilitada neste ambiente.' },
       { status: 404 },
     );
+  }
+
+  if (!hasOverRoiServerCredentials(cfg)) {
+    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', req.url), {
+      status: 303,
+    });
+  }
+
+  const oidc = getOverRoiOidcClient();
+  if (!oidc) {
+    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', req.url), {
+      status: 303,
+    });
   }
 
   try {
@@ -35,6 +50,9 @@ export async function GET(req: Request) {
     const sealed = await sealTransaction(transaction, getOidcSealingKey());
     const secure = isSecureCookieEnv();
     const store = await cookies();
+
+    // Clear any stale account-link cookie on standard login
+    store.delete({ name: OIDC_LINK_COOKIE_NAME, path: '/api/auth/overroi' });
 
     store.set(OIDC_TX_COOKIE_NAME, sealed, {
       httpOnly: true,

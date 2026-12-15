@@ -8,6 +8,7 @@ export * from './overroi/config.js';
 export * from './overroi/ai-cost.js';
 export * from './overroi/client.js';
 export * from './overroi/ai-router.js';
+export * from './overroi/workspace.js';
 export * from './email/dns.js';
 export * from './email/spintax.js';
 export * from './email/jitter.js';

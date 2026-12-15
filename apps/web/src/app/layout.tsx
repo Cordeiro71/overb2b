@@ -2,9 +2,13 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'OverB2B — Infraestrutura Inteligente de Cold Email, Warmup & Unibox IA',
+  title: 'OverB2B — Prospecção Outbound, Warmup & Unibox IA | Ecossistema OverRoi',
   description:
-    'Plataforma multi-cliente de outbound B2B com MX Routing automático, plain-text, warmup nativo/híbrido e Unibox com triagem por IA.',
+    'Plataforma multi-cliente de cold email B2B com fluxos visuais, MX Routing automático, warmup híbrido e IA controlada pelo OverRoi ID.',
+  icons: {
+    icon: '/icon.svg',
+    apple: '/icon.svg',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

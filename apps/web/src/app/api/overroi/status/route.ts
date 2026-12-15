@@ -9,7 +9,8 @@ import { getVerifiedSession } from '@/lib/auth';
 export async function GET() {
   const cfg = getOverRoiConfig();
   const publicInfo = {
-    oidcEnabled: cfg.oidcEnabled && hasOverRoiServerCredentials(cfg),
+    oidcEnabled: cfg.oidcEnabled,
+    oidcConfigured: hasOverRoiServerCredentials(cfg),
     appSwitcherEnabled: cfg.appSwitcherEnabled,
     idUrl: cfg.idUrl,
     productSlug: cfg.productSlug,

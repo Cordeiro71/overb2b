@@ -31,6 +31,7 @@ RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
 # Copy standalone Next.js output (includes traced workspace dependencies & SQL migrations)
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/apps/web/.next/static ./apps/web/.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/apps/web/public ./apps/web/public
 # Ensure core SQL migrations are present in the standalone runtime bundle
 COPY --from=builder --chown=nextjs:nodejs /app/packages/core/dist/db/migrations ./packages/core/dist/db/migrations
 

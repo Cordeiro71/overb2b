@@ -3,7 +3,7 @@ import type { AiKey } from '@overroi/id-sdk';
 import { query } from '../db/pool.js';
 import { calculateAiCostMicros, type RawCompletionUsage } from './ai-cost.js';
 import { chargeOverRoiAiUsage, checkOverRoiAiAccess, getOverRoiIdClient } from './client.js';
-import { getOverRoiConfig, type OverRoiAiKeysSource } from './config.js';
+import { getOverRoiConfig, hasOverRoiServerCredentials, type OverRoiAiKeysSource } from './config.js';
 
 export type AiEngineSource = 'overroi_vault' | 'env_fallback' | 'heuristic';
 export type AiSlot = 'fast' | 'copy';
@@ -162,8 +162,13 @@ export interface OverRoiAiStatusSummary {
   modelCopy: string;
   entitlementsEnabled: boolean;
   oidcEnabled: boolean;
+  oidcConfigured: boolean;
   appSwitcherEnabled: boolean;
   backchannelLogoutEnabled: boolean;
+  teamEnabled: boolean;
+  agencyEnabled: boolean;
+  overAssistEnabled: boolean;
+  botApiEnabled: boolean;
   idUrl: string;
   productSlug: string;
 }
@@ -230,8 +235,13 @@ export async function getOverRoiAiStatusSummary(): Promise<OverRoiAiStatusSummar
     modelCopy: cfg.aiModelCopy,
     entitlementsEnabled: cfg.entitlementsEnabled,
     oidcEnabled: cfg.oidcEnabled,
+    oidcConfigured: hasOverRoiServerCredentials(cfg),
     appSwitcherEnabled: cfg.appSwitcherEnabled,
     backchannelLogoutEnabled: cfg.backchannelLogoutEnabled,
+    teamEnabled: cfg.teamEnabled,
+    agencyEnabled: cfg.agencyEnabled,
+    overAssistEnabled: cfg.overAssistEnabled,
+    botApiEnabled: cfg.botApiEnabled,
     idUrl: cfg.idUrl,
     productSlug: cfg.productSlug,
   };
