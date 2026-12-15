@@ -4,7 +4,7 @@
 
 ## Recursos incluídos
 
-- **Integração Nativa ao Ecossistema OverRoi (`@overroi/id-sdk@0.7.5`):**
+- **Integração Nativa ao Ecossistema OverRoi (`@overroi/id-sdk@0.7.6` + `@overroi/connect@0.7.3`):**
   - **Roteamento Central de IA via Cofre do OverRoi ID:** chaves de IA (`OpenRouter`, `OpenAI`, `DeepSeek`, etc.), tetos de gasto em dólar e créditos de IA são controlados 100% no **OverRoi ID › Admin › Chaves de IA** (`GET /api/v1/ai/keys` + cobrança real via `POST /api/v1/ai/charge`), com fallback de reserva e heurística local PT-BR.
   - **Login SSO OIDC + Back-Channel Logout + App Switcher:** botão oficial `<OverRoiIdButton />` com PKCE S256, revogação instantânea de sessão via JWKS e seletor de apps da família OverRoi.
   - Consulte o passo a passo completo em [`OVERROI-ECOSISTEMA.md`](./OVERROI-ECOSISTEMA.md).
