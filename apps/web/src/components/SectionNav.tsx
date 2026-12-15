@@ -30,6 +30,7 @@ export function CompanyNav() {
       name="Empresas"
       items={[
         ['/companies', 'Radar'],
+        ['/companies/market', 'Buscar empresas'],
         ['/leads', 'Contatos'],
         ['/imports', 'Importar'],
       ]}

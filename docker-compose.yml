@@ -80,6 +80,20 @@ services:
     networks:
       - overb2b_net
 
+  companies:
+    build: { context: services/companies }
+    restart: unless-stopped
+    environment:
+      DATAPACK_GITHUB_TOKEN: ${DATAPACK_GITHUB_TOKEN:-}
+      DATAPACK_REPO: ${DATAPACK_REPO:-Cordeiro71/br-dados-site}
+      DATAPACK_TAG: ${DATAPACK_TAG:-datapack-v1}
+      DATAPACK_TAG_V2: ${DATAPACK_TAG_V2:-datapack-v2}
+    volumes:
+      - overb2b_companies:/data
+    mem_limit: ${COMPANIES_MEM_LIMIT:-2g}
+    networks:
+      - overb2b_net
+
   web:
     build:
       context: .
@@ -96,6 +110,8 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://${POSTGRES_USER:-overb2b}:${POSTGRES_PASSWORD:-overb2b_change_me_in_dokploy}@postgres:5432/${POSTGRES_DB:-overb2b}
       REDIS_URL: redis://redis:6379
+      COMPANIES_INTERNAL_URL: ${COMPANIES_INTERNAL_URL:-http://companies:8000}
+      COMPANIES_TILE_URL: ${COMPANIES_TILE_URL:-}
       WORKER_HEALTH_URL: http://worker:4000/health
       APP_URL: ${APP_URL:-http://localhost:3000}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-${APP_URL:-http://localhost:3000}}
@@ -146,6 +162,7 @@ services:
       - overb2b_net
 
 volumes:
+  overb2b_companies:
   overb2b_pgdata:
   overb2b_redisdata:
 

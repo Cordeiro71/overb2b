@@ -15,6 +15,7 @@ import {
   intent,
   importOutcomes,
   importMarket,
+  importMarketRows,
   radar,
   parseBooking,
   recordBooking,
@@ -170,6 +171,21 @@ test('commercial isolated PostgreSQL', { skip: !process.env.TEST_DATABASE_URL },
     await query("update leads set role_title='Outro'");
     assert.equal((await list())[0].eligible, false);
     await query("update leads set role_title='Diretora'");
+  });
+  await t.test('native catalog preview and import preserve an approved company from an older CSV', async () => {
+    const rows = [
+      { cnpj: '04252011000110', name: 'Base', region: 'RJ', segment: 'Tecnologia', size: 'Demais', date: null },
+    ];
+    const load = (apply) =>
+      withTransaction((tx) => importMarketRows(tx, org, client, 'receita', '2026-11', rows, apply));
+    const expected = { total: 1, added: 0, known: 1, linked: 1, skipped: 0 };
+    assert.deepEqual(await load(false), expected);
+    assert.deepEqual(await load(true), expected);
+    const [entry] = await list();
+    assert.equal(entry.source, 'overintel');
+    assert.equal(entry.region, 'SP');
+    assert.equal(entry.eligible, true);
+    assert.equal((await radar(org, other)).length, 0);
   });
   await t.test('authorized monitor creates one review and waits for confirmation', async () => {
     for (const body of ['Vaga comercial', 'Nova vaga de tecnologia', 'Nova vaga de tecnologia']) {

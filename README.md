@@ -73,3 +73,7 @@ npm run seed
 npm run dev:web
 npm run dev:worker
 ```
+
+## Cadastro de empresas
+
+Consulte o [guia de instalação e uso](docs/empresas.md) para ativar **Empresas → Buscar empresas** e importar a seleção para o Radar.

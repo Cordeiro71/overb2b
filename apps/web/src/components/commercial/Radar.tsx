@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, Settings2, Upload } from 'lucide-react';
+import { ChevronDown, Settings2, Search } from 'lucide-react';
 import { useClientScope } from '../ClientContext';
 import {
   ChooseClient,
@@ -302,7 +302,7 @@ export function Market({
         <label>
           Fonte
           <select defaultValue="csv" name="source" className={field}>
-            <option value="overintel">Mercado do OverIntel</option>
+            <option value="overintel">CSV anterior do OverIntel</option>
             <option value="csv">CSV próprio</option>
           </select>
         </label>
@@ -358,8 +358,13 @@ function Detail({
     <div className="pt-4 pb-6 grid gap-6 lg:grid-cols-[1.4fr_1fr] text-sm">
       <div className="space-y-4 min-w-0">
         <p className="text-copy">
-          Raiz {r.cnpj_root} · {r.source === 'overintel' ? 'Mercado do OverIntel' : 'CSV'} ·{' '}
-          {r.source_version}
+          Raiz {r.cnpj_root} ·{' '}
+          {r.source === 'receita'
+            ? 'Receita Federal'
+            : r.source === 'overintel'
+              ? 'Arquivo histórico do OverIntel'
+              : 'CSV'}{' '}
+          · {r.source_version}
           {r.established
             ? ' · Abertura em ' + new Date(r.established).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
             : ''}
@@ -648,9 +653,9 @@ function RadarClient({ client }: { client: string }) {
               {profile ? 'Configurar' : 'Definir oferta'}
             </Link>
             {profile && (
-              <Link className="btn" href="/imports">
-                <Upload />
-                Importar empresas
+              <Link className="btn" href="/companies/market">
+                <Search />
+                Buscar empresas
               </Link>
             )}
           </div>
@@ -676,15 +681,19 @@ function RadarClient({ client }: { client: string }) {
               }{' '}
               com cargo e endereço validado · {eligible} elegíveis
             </p>
-            {['overintel', 'csv'].map((source) => {
+            {['receita', 'overintel', 'csv'].map((source) => {
               const group = rows.filter((r) => r.source === source);
               if (!group.length) return null;
               const cost = group.reduce((total, r) => total + Number(r.cost), 0);
               const count = group.filter((r) => r.eligible).length;
               return (
                 <p key={source}>
-                  {source === 'csv' ? 'CSV próprio' : 'Mercado do OverIntel'} · {count} de {group.length}{' '}
-                  elegíveis ·{' '}
+                  {source === 'receita'
+                    ? 'Receita Federal'
+                    : source === 'csv'
+                      ? 'CSV próprio'
+                      : 'Arquivo histórico do OverIntel'}{' '}
+                  · {count} de {group.length} elegíveis ·{' '}
                   {count
                     ? money(cost / count) + ' por empresa elegível'
                     : money(cost) + ' sem contato elegível'}

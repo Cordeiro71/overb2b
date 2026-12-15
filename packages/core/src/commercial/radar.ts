@@ -49,7 +49,18 @@ export async function importMarket(
   csv: string,
   apply: boolean,
 ) {
-  const rows = readMarket(csv);
+  return importMarketRows(tx, org, client, source, version, readMarket(csv), apply);
+}
+
+export async function importMarketRows(
+  tx: PoolClient,
+  org: string,
+  client: string,
+  source: string,
+  version: string,
+  rows: ReturnType<typeof readMarket>,
+  apply: boolean,
+) {
   const args = [org, client, JSON.stringify(rows)];
   const candidates = `with data as (
    select *,cnpj_root_if_valid(cnpj) root from jsonb_to_recordset($3::jsonb) as x(cnpj text,name text,segment text,region text,size text,date date)

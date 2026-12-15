@@ -1,3 +1,4 @@
+import { botCompanies, limitCatalog } from './company-catalog';
 import {
   BotError,
   createBotApi,
@@ -423,6 +424,50 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
   }),
 
   // ======================== LEADS ========================
+  defineTool({
+    name: 'leads_companies',
+    title: 'Buscar empresas por cidade',
+    description: 'Empresas ativas da Receita Federal por cidade ou código IBGE. Filtre por nome, setor, CNAE, porte, abertura ou área H3. Use limit 0 para totais ou points para locais no mapa.',
+    area: 'leads',
+    scope: 'overb2b:leads:read',
+    risk: 'read',
+    idempotent: true,
+    space: 'none',
+    input_schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['place'],
+      properties: {
+        place: { type: 'string', minLength: 2, maxLength: 80 },
+        sector: { type: 'string', maxLength: 100 },
+        name: { type: 'string', minLength: 2, maxLength: 60 },
+        opened_within_months: { type: 'integer', minimum: 1, maximum: 120 },
+        mei: { type: 'boolean' },
+        porte: { type: 'string', maxLength: 60 },
+        abertura_de: { type: 'string', maxLength: 10 },
+        abertura_ate: { type: 'string', maxLength: 10 },
+        points: { type: 'boolean' },
+        min_lat: { type: 'number', minimum: -90, maximum: 90 },
+        max_lat: { type: 'number', minimum: -90, maximum: 90 },
+        min_lon: { type: 'number', minimum: -180, maximum: 180 },
+        max_lon: { type: 'number', minimum: -180, maximum: 180 },
+        h3_r7: { type: 'string', maxLength: 2000 },
+        h3_r8: { type: 'string', maxLength: 2000 },
+        metodo_geo: { type: 'string', maxLength: 30 },
+        incluir_sede: { type: 'boolean' },
+        pagina: { type: 'integer', minimum: 1, maximum: 1000 },
+        ordem: { type: 'string', enum: ['nome', 'recentes'] },
+        limit: { type: 'integer', minimum: 0, maximum: 50 },
+      },
+    },
+    async execute(ctx) {
+      await limitCatalog(ctx.tenantId, 'bot:' + ctx.tenantId);
+      const result = await botCompanies(ctx.args);
+      await recordBotAudit(ctx, 'leads_companies', 'read', 'ok');
+      return result;
+    },
+  }),
+
   defineTool({
     name: 'leads_list',
     title: 'Listar leads',

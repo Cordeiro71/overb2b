@@ -54,7 +54,8 @@ function LoginFormInner({ oidcEnabled, oidcConfigured }: LoginClientProps) {
         setError(data.error || 'Não foi possível entrar.');
         return;
       }
-      router.push('/dashboard');
+      const market = nextParam === '/companies/market' || nextParam?.startsWith('/companies/market?');
+      router.push(market && nextParam ? nextParam : '/dashboard');
       router.refresh();
     } catch {
       setError('Erro de conexão com o servidor.');

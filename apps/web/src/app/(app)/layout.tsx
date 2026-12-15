@@ -1,3 +1,4 @@
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { getOverRoiConfig, query } from '@overb2b/core';
 import { getVerifiedSession } from '@/lib/auth';
@@ -11,6 +12,11 @@ export const dynamic = 'force-dynamic';
 export default async function AuthenticatedLayout({ children }: { children: React.ReactNode }) {
   const session = await getVerifiedSession();
   if (!session) {
+    const filters = (await headers()).get('x-market-filters');
+    if (filters !== null && filters.length < 2048) {
+      const path = '/companies/market' + (filters ? '?' + filters : '');
+      redirect('/login?next=' + encodeURIComponent(path));
+    }
     redirect('/login');
   }
 
