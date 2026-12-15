@@ -37,7 +37,7 @@ export async function GET(req: Request) {
            coalesce(sum(bounces), 0)::text as bounces_30d
          from daily_stats
          where organization_id = $1
-           and stat_date >= current_date - interval '30 days'
+           and stat_date between current_date - 29 and current_date
            ${clientFilterStats}`,
         params,
       ),
@@ -64,6 +64,7 @@ export async function GET(req: Request) {
       ),
       query<{
         stat_date: string;
+        day: number;
         emails_sent: number;
         warmup_sent: number;
         replies_received: number;
@@ -71,13 +72,14 @@ export async function GET(req: Request) {
       }>(
         `select
            to_char(stat_date, 'DD/MM') as stat_date,
+           daily_stats.stat_date - current_date as day,
            coalesce(sum(emails_sent), 0)::int as emails_sent,
            coalesce(sum(warmup_sent), 0)::int as warmup_sent,
            coalesce(sum(replies_received), 0)::int as replies_received,
            coalesce(sum(bounces), 0)::int as bounces
          from daily_stats
          where organization_id = $1
-           and stat_date >= current_date - interval '13 days'
+           and stat_date between current_date - 13 and current_date
            ${clientFilterStats}
          group by daily_stats.stat_date
          order by daily_stats.stat_date asc`,
@@ -106,6 +108,7 @@ export async function GET(req: Request) {
          from threads t
          left join clients c on c.id = t.client_id
          where t.organization_id = $1
+           and t.status = 'open'
            and t.ai_category in ('interested', 'info_requested')
            ${clientFilterThreads}
          order by t.last_message_at desc

@@ -94,14 +94,24 @@ export default function MailboxesPage() {
   const { clients, selectedClientId } = useClientScope();
   const [mailboxes, setMailboxes] = useState<MailboxRow[]>([]);
   const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('connect') === '1') {
+      setConnectOpen(true);
+      url.searchParams.delete('connect');
+      window.history.replaceState(null, '', url);
+    }
+  }, []);
+
   const [connectOpen, setConnectOpen] = useState(false);
   const [provisionOpen, setProvisionOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Connect form
   const [form, setForm] = useState({
-    clientId: '',
+    clientId: selectedClientId,
     email: '',
     displayName: '',
     provider: 'google',
@@ -164,49 +174,73 @@ export default function MailboxesPage() {
   async function handleConnect(e: React.FormEvent) {
     e.preventDefault();
     setToast(null);
-    const res = await fetch('/api/mailboxes', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...form,
-        clientId: form.clientId || selectedClientId || null,
-        username: form.username || form.email,
-      }),
-    });
-    const data = (await res.json()) as { error?: string; dnsReport?: { score: number } };
-    if (!res.ok) {
-      setToast({ type: 'err', text: data.error || 'Erro ao conectar caixa' });
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/mailboxes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...form,
+          clientId: form.clientId || null,
+          username: form.username || form.email,
+        }),
+      });
+      const data = (await res.json()) as { error?: string; dnsReport?: { score: number } };
+      if (!res.ok) {
+        setToast({ type: 'err', text: data.error || 'Erro ao conectar caixa' });
+        return;
+      }
+      setConnectOpen(false);
+      setToast({
+        type: 'ok',
+        text: `Caixa conectada e auditada! Score DNS inicial: ${data.dnsReport?.score ?? 0}/100.`,
+      });
+    } catch {
+      setToast({
+        type: 'err',
+        text: 'Falha na conexão. Confira as caixas existentes antes de tentar novamente.',
+      });
       return;
+    } finally {
+      setSubmitting(false);
     }
-    setConnectOpen(false);
-    setToast({
-      type: 'ok',
-      text: `Caixa conectada e auditada! Score DNS inicial: ${data.dnsReport?.score ?? 0}/100.`,
-    });
     await load();
   }
 
   async function handleProvision(e: React.FormEvent) {
     e.preventDefault();
     setToast(null);
-    const res = await fetch('/api/mailboxes/provision', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...provForm,
-        clientId: provForm.clientId || selectedClientId || null,
-      }),
-    });
-    const data = (await res.json()) as { error?: string; count?: number };
-    if (!res.ok) {
-      setToast({ type: 'err', text: data.error || 'Erro no provisionamento' });
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/mailboxes/provision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...provForm,
+          clientId: provForm.clientId || selectedClientId || null,
+        }),
+      });
+      const data = (await res.json()) as { error?: string; count?: number };
+      if (!res.ok) {
+        setToast({ type: 'err', text: data.error || 'Erro no provisionamento' });
+        return;
+      }
+      setProvisionOpen(false);
+      setToast({
+        type: 'ok',
+        text: `${data.count || 0} caixa(s) provisionada(s) e colocadas em aquecimento automático!`,
+      });
+    } catch {
+      setToast({
+        type: 'err',
+        text: 'Falha na conexão. Confira as caixas existentes antes de tentar novamente.',
+      });
       return;
+    } finally {
+      setSubmitting(false);
     }
-    setProvisionOpen(false);
-    setToast({
-      type: 'ok',
-      text: `${data.count || 0} caixa(s) provisionada(s) e colocadas em aquecimento automático!`,
-    });
     await load();
   }
 
@@ -261,68 +295,71 @@ export default function MailboxesPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Caixas Postais & Saúde DNS
-          </h1>
-          <p className="text-sm text-slate-500">
-            Auditoria automática de SPF, DKIM, DMARC e MX, trava de bounce (2%) e provisionamento via Zapmail/Maildoso.
-          </p>
+          <h1 className="page-title">Caixas de e-mail</h1>
+          <p className="text-sm text-muted">Gerencie conexões, limites de envio e registros DNS.</p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
-            onClick={() => setProvisionOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100"
+            onClick={() => {
+              setToast(null);
+              setProvisionOpen(true);
+            }}
+            className="btn secondary"
           >
             <CloudLightning className="h-4 w-4" />
-            Provisionar 1-Clique (API)
+            Provisionar caixas
           </button>
           <button
-            onClick={() => setConnectOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            onClick={() => {
+              setToast(null);
+              setForm((current) => ({ ...current, clientId: selectedClientId }));
+              setConnectOpen(true);
+            }}
+            className="btn"
           >
             <Plus className="h-4 w-4" />
-            Conectar SMTP / IMAP
+            Conectar caixa
           </button>
         </div>
       </div>
 
       {toast && (
         <div
-          className={`rounded-xl border px-4 py-3 text-sm font-medium ${
+          className={`border px-4 py-3 text-sm font-medium ${
             toast.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-rose-200 bg-rose-50 text-rose-800'
+              ? 'border-line bg-positive text-accent'
+              : 'border-line bg-negative text-danger'
           }`}
         >
           {toast.text}
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+      <div className="data-table">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase text-slate-500">
+            <thead className="border-b border-line bg-canvas text-xs font-semibold uppercase text-muted">
               <tr>
-                <th className="px-5 py-3.5">Caixa & Cliente</th>
+                <th className="px-5 py-3.5">Caixa e cliente</th>
                 <th className="px-4 py-3.5">Grupo MX</th>
                 <th className="px-4 py-3.5">Status</th>
-                <th className="px-4 py-3.5">DNS (SPF/DKIM/DMARC)</th>
-                <th className="px-4 py-3.5">Envios Hoje</th>
-                <th className="px-4 py-3.5">Warmup & Bounce</th>
+                <th className="px-4 py-3.5">Saúde DNS</th>
+                <th className="px-4 py-3.5">Hoje</th>
+                <th className="px-4 py-3.5">Warmup</th>
                 <th className="px-5 py-3.5 text-right">Ações</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={7} className="px-5 py-10 text-center text-muted">
                     Carregando caixas...
                   </td>
                 </tr>
               ) : mailboxes.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-12 text-center text-slate-400">
-                    Nenhuma caixa conectada. Clique em <strong>Conectar SMTP / IMAP</strong> ou{' '}
+                  <td colSpan={7} className="px-5 py-12 text-center text-muted">
+                    Nenhuma caixa conectada. Clique em <strong>Conectar caixa</strong> ou{' '}
                     <strong>Provisionar 1-Clique</strong>.
                   </td>
                 </tr>
@@ -330,116 +367,112 @@ export default function MailboxesPage() {
                 mailboxes.map((mb) => {
                   const days = Math.max(
                     1,
-                    Math.floor(
-                      (Date.now() - new Date(mb.warmup_started_at).getTime()) / 86_400_000,
-                    ) + 1,
+                    Math.floor((Date.now() - new Date(mb.warmup_started_at).getTime()) / 86_400_000) + 1,
                   );
                   return (
-                    <tr key={mb.id} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-4">
-                        <p className="font-semibold text-slate-900">{mb.email}</p>
-                        <p className="text-xs text-slate-500">
+                    <tr key={mb.id} className="hover:bg-canvas/70">
+                      <td data-label="Caixa e cliente" className="px-5 py-4">
+                        <p className="font-semibold text-ink">{mb.email}</p>
+                        <p className="text-xs text-muted">
                           {mb.display_name} • {mb.client_name || 'Pool Compartilhado'}
                         </p>
-                        {mb.last_error && (
-                          <p className="mt-1 text-xs text-rose-600">{mb.last_error}</p>
-                        )}
+                        {mb.last_error && <p className="mt-1 text-xs text-danger">{mb.last_error}</p>}
                       </td>
-                      <td className="px-4 py-4">
+                      <td data-label="Grupo MX" className="px-4 py-4">
                         <MxBadge provider={mb.mx_group} />
                       </td>
-                      <td className="px-4 py-4">
+                      <td data-label="Status" className="px-4 py-4">
                         <MailboxStatusBadge status={mb.status} />
                         {mb.status === 'warming' && (
                           <button
                             onClick={() => handlePromoteReady(mb.id)}
-                            className="mt-1 block text-[11px] font-medium text-indigo-600 hover:underline"
+                            className="mt-1 block text-[11px] font-medium text-accent hover:underline"
                           >
                             Liberar para campanhas
                           </button>
                         )}
                       </td>
-                      <td className="px-4 py-4">
+                      <td data-label="Saúde DNS" className="px-4 py-4">
                         <div className="flex items-center gap-2">
                           {mb.dns_score >= 90 ? (
-                            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                            <ShieldCheck className="h-4 w-4 text-accent" />
                           ) : (
-                            <ShieldAlert className="h-4 w-4 text-amber-500" />
+                            <ShieldAlert className="h-4 w-4 text-warning" />
                           )}
-                          <span className="font-bold tabular-nums text-slate-800">
-                            {mb.dns_score}/100
-                          </span>
+                          <span className="font-bold tabular-nums text-ink">{mb.dns_score}/100</span>
                         </div>
-                        <div className="mt-1 flex gap-1 text-[10px]">
+                        <div className="mt-1 flex gap-1 text-[11px]">
                           <span
-                            className={`rounded px-1.5 py-0.5 font-semibold ${
+                            className={`px-1.5 py-0.5 font-semibold ${
                               mb.dns_health?.spf?.ok
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-rose-50 text-rose-700'
+                                ? 'bg-positive text-accent'
+                                : 'bg-negative text-danger'
                             }`}
                           >
                             SPF
                           </span>
                           <span
-                            className={`rounded px-1.5 py-0.5 font-semibold ${
+                            className={`px-1.5 py-0.5 font-semibold ${
                               mb.dns_health?.dkim?.ok
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-rose-50 text-rose-700'
+                                ? 'bg-positive text-accent'
+                                : 'bg-negative text-danger'
                             }`}
                           >
                             DKIM
                           </span>
                           <span
-                            className={`rounded px-1.5 py-0.5 font-semibold ${
+                            className={`px-1.5 py-0.5 font-semibold ${
                               mb.dns_health?.dmarc?.ok
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-rose-50 text-rose-700'
+                                ? 'bg-positive text-accent'
+                                : 'bg-negative text-danger'
                             }`}
                           >
                             DMARC
                           </span>
                         </div>
                       </td>
-                      <td className="px-4 py-4 tabular-nums">
-                        <span className="font-semibold text-slate-900">{mb.sent_today}</span>
-                        <span className="text-slate-400"> / {mb.daily_limit}</span>
-                        <p className="text-[11px] text-slate-400">Total: {mb.sent_total}</p>
+                      <td data-label="Hoje" className="px-4 py-4 tabular-nums">
+                        <span className="font-semibold text-ink">{mb.sent_today}</span>
+                        <span className="text-muted"> / {mb.daily_limit}</span>
+                        <p className="text-[11px] text-muted">Total: {mb.sent_total}</p>
                       </td>
-                      <td className="px-4 py-4 text-xs">
-                        <div className="flex items-center gap-1 font-medium text-amber-700">
+                      <td data-label="Warmup" className="px-4 py-4 text-xs">
+                        <div className="flex items-center gap-1 font-medium text-warning">
                           <Flame className="h-3.5 w-3.5" />
                           Dia {days} • {mb.warmup_sent_today}/{mb.warmup_daily_target}
                         </div>
                         <p
                           className={`mt-1 tabular-nums ${
-                            Number(mb.bounce_rate) >= 2 ? 'font-bold text-rose-600' : 'text-slate-500'
+                            Number(mb.bounce_rate) >= 2 ? 'font-bold text-danger' : 'text-muted'
                           }`}
                         >
                           Bounce: {mb.bounce_rate}%
                         </p>
                       </td>
-                      <td className="px-5 py-4 text-right">
+                      <td data-label="Ações" className="px-5 py-4 text-right">
                         <div className="inline-flex items-center gap-1.5">
                           <button
                             disabled={busyId === mb.id}
                             onClick={() => handleCheckDns(mb.id)}
                             title="Reauditar DNS (SPF/DKIM/DMARC/MX)"
-                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                            className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
                           >
-                            <RefreshCw className={`h-3.5 w-3.5 ${busyId === mb.id ? 'animate-spin' : ''}`} />
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${busyId === mb.id ? 'animate-spin' : ''}`}
+                            />
                           </button>
                           <button
                             disabled={busyId === mb.id}
                             onClick={() => handleTestSmtp(mb.id)}
                             title="Testar conexão SMTP"
-                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                            className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
                           >
                             <Wifi className="h-3.5 w-3.5" />
                           </button>
                           <button
                             onClick={() => handleDelete(mb.id)}
                             title="Excluir"
-                            className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600"
+                            className="border border-line px-2.5 py-1.5 text-xs text-muted hover:border-line hover:bg-negative hover:text-danger"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -458,18 +491,18 @@ export default function MailboxesPage() {
       <Modal
         open={connectOpen}
         onClose={() => setConnectOpen(false)}
-        title="Conectar Caixa Postal (SMTP / IMAP)"
+        title="Conectar caixa de e-mail"
         subtitle="Credenciais criptografadas em AES-256-GCM. DNS auditado automaticamente ao salvar."
         maxWidth="max-w-2xl"
       >
         <div className="mb-4 flex flex-wrap gap-2">
-          <span className="text-xs font-semibold text-slate-500 self-center">Presets rápidos:</span>
+          <span className="text-xs font-semibold text-muted self-center">Preencher com</span>
           {(['google', 'microsoft', 'maildoso', 'mailpit'] as const).map((k) => (
             <button
               key={k}
               type="button"
               onClick={() => applyPreset(k)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50"
+              className="border border-line bg-canvas px-2.5 py-1 text-xs font-semibold text-copy hover:border-rule hover:bg-soft"
             >
               {k === 'google'
                 ? 'Google Workspace'
@@ -485,11 +518,14 @@ export default function MailboxesPage() {
         <form onSubmit={handleConnect} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Cliente</label>
+              <label htmlFor="cliente" className="mb-1 block text-xs font-semibold text-copy">
+                Cliente
+              </label>
               <select
+                id="cliente"
                 value={form.clientId}
                 onChange={(e) => setForm({ ...form, clientId: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               >
                 <option value="">Pool Compartilhado / Semente</option>
                 {clients.map((c) => (
@@ -500,104 +536,134 @@ export default function MailboxesPage() {
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Nome de Exibição *</label>
+              <label htmlFor="nome-de-exibicao" className="mb-1 block text-xs font-semibold text-copy">
+                Nome de exibição *
+              </label>
               <input
+                id="nome-de-exibicao"
                 required
                 value={form.displayName}
                 onChange={(e) => setForm({ ...form, displayName: e.target.value })}
                 placeholder="Lucas | Sua Empresa"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">E-mail *</label>
+              <label htmlFor="e-mail" className="mb-1 block text-xs font-semibold text-copy">
+                E-mail *
+              </label>
               <input
+                id="e-mail"
                 type="email"
                 required
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value, username: e.target.value })}
                 placeholder="lucas@tryempresa.com"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Senha / App Password *</label>
+              <label
+                htmlFor="senha-ou-senha-de-app"
+                className="mb-1 block text-xs font-semibold text-copy"
+              >
+                Senha ou senha de app *
+              </label>
               <input
+                id="senha-ou-senha-de-app"
                 type="password"
                 required
                 value={form.password}
                 onChange={(e) => setForm({ ...form, password: e.target.value })}
                 placeholder="Senha SMTP/IMAP"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-4">
             <div className="sm:col-span-3">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Host SMTP</label>
+              <label htmlFor="host-smtp" className="mb-1 block text-xs font-semibold text-copy">
+                Host SMTP
+              </label>
               <input
+                id="host-smtp"
                 required
                 value={form.smtpHost}
                 onChange={(e) => setForm({ ...form, smtpHost: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Porta SMTP</label>
+              <label htmlFor="porta-smtp" className="mb-1 block text-xs font-semibold text-copy">
+                Porta SMTP
+              </label>
               <input
+                id="porta-smtp"
                 type="number"
                 required
                 value={form.smtpPort}
                 onChange={(e) => setForm({ ...form, smtpPort: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-4">
             <div className="sm:col-span-3">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Host IMAP</label>
+              <label htmlFor="host-imap" className="mb-1 block text-xs font-semibold text-copy">
+                Host IMAP
+              </label>
               <input
+                id="host-imap"
                 required
                 value={form.imapHost}
                 onChange={(e) => setForm({ ...form, imapHost: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Porta IMAP</label>
+              <label htmlFor="porta-imap" className="mb-1 block text-xs font-semibold text-copy">
+                Porta IMAP
+              </label>
               <input
+                id="porta-imap"
                 type="number"
                 required
                 value={form.imapPort}
                 onChange={(e) => setForm({ ...form, imapPort: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Limite diário (cold)</label>
+              <label htmlFor="limite-diario-cold" className="mb-1 block text-xs font-semibold text-copy">
+                Limite diário (cold)
+              </label>
               <input
+                id="limite-diario-cold"
                 type="number"
                 min={1}
                 max={100}
                 value={form.dailyLimit}
                 onChange={(e) => setForm({ ...form, dailyLimit: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Modo Warmup</label>
+              <label htmlFor="modo-de-warmup" className="mb-1 block text-xs font-semibold text-copy">
+                Modo de warmup
+              </label>
               <select
+                id="modo-de-warmup"
                 value={form.warmupMode}
                 onChange={(e) => setForm({ ...form, warmupMode: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               >
                 <option value="native">Pool Nativo OverB2B</option>
                 <option value="external">Ponte Externa (Instantly API)</option>
@@ -605,7 +671,7 @@ export default function MailboxesPage() {
               </select>
             </div>
             <div className="flex items-end pb-2">
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+              <label className="flex items-center gap-2 text-xs font-medium text-copy">
                 <input
                   type="checkbox"
                   checked={form.skipWarmupLock}
@@ -616,20 +682,18 @@ export default function MailboxesPage() {
             </div>
           </div>
 
+          {toast?.type === 'err' && (
+            <p role="alert" className="text-sm text-danger">
+              {toast.text}
+            </p>
+          )}
           <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setConnectOpen(false)}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600"
-            >
+            <button type="button" onClick={() => setConnectOpen(false)} className="btn secondary">
               Cancelar
             </button>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-            >
+            <button type="submit" disabled={submitting} className="btn">
               <CheckCircle2 className="h-4 w-4" />
-              Salvar & Auditar DNS
+              {submitting ? 'Conectando…' : 'Salvar e auditar DNS'}
             </button>
           </div>
         </form>
@@ -639,33 +703,39 @@ export default function MailboxesPage() {
       <Modal
         open={provisionOpen}
         onClose={() => setProvisionOpen(false)}
-        title="Provisionar Caixas 1-Clique (White-Label API)"
+        title="Provisionar caixas de e-mail"
         subtitle="Crie caixas Google Workspace, Microsoft 365 ou SMTP com DNS automático via Zapmail ou Maildoso."
       >
         <form onSubmit={handleProvision} className="space-y-4">
-          <div className="rounded-lg bg-indigo-50 p-3 text-xs text-indigo-800">
+          <div className="bg-soft p-3 text-xs text-ink">
             Configure sua chave <strong>Zapmail</strong> ou <strong>Maildoso</strong> em{' '}
-            <em>Configurações → Integrações</em> para disparar a criação real. No modo SaaS, você
-            revende cada caixa com margem recorrente.
+            <em>Configurações → Integrações</em> para disparar a criação real. No modo SaaS, você revende
+            cada caixa com margem recorrente.
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Fornecedor API</label>
+              <label htmlFor="fornecedor" className="mb-1 block text-xs font-semibold text-copy">
+                Fornecedor
+              </label>
               <select
+                id="fornecedor"
                 value={provForm.vendor}
                 onChange={(e) => setProvForm({ ...provForm, vendor: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               >
                 <option value="zapmail">Zapmail (Google / Microsoft 365)</option>
                 <option value="maildoso">Maildoso (SMTP Dedicado / Google)</option>
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Tipo de Caixa</label>
+              <label htmlFor="tipo-de-caixa" className="mb-1 block text-xs font-semibold text-copy">
+                Tipo de caixa
+              </label>
               <select
+                id="tipo-de-caixa"
                 value={provForm.providerType}
                 onChange={(e) => setProvForm({ ...provForm, providerType: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               >
                 <option value="google">Google Workspace</option>
                 <option value="microsoft">Microsoft 365 (Outlook)</option>
@@ -674,63 +744,73 @@ export default function MailboxesPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid sm:grid-cols-3 gap-3">
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Domínio Secundário *</label>
+              <label htmlFor="dominio-secundario" className="mb-1 block text-xs font-semibold text-copy">
+                Domínio secundário *
+              </label>
               <input
+                id="dominio-secundario"
                 required
                 value={provForm.domain}
                 onChange={(e) => setProvForm({ ...provForm, domain: e.target.value })}
                 placeholder="tryminhaempresa.com"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Qtd. Caixas</label>
+              <label htmlFor="qtd-caixas" className="mb-1 block text-xs font-semibold text-copy">
+                Qtd. Caixas
+              </label>
               <input
+                id="qtd-caixas"
                 type="number"
                 min={1}
                 max={10}
                 value={provForm.count}
                 onChange={(e) => setProvForm({ ...provForm, count: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Primeiro Nome</label>
+              <label htmlFor="primeiro-nome" className="mb-1 block text-xs font-semibold text-copy">
+                Primeiro nome
+              </label>
               <input
+                id="primeiro-nome"
                 required
                 value={provForm.firstNamePrefix}
                 onChange={(e) => setProvForm({ ...provForm, firstNamePrefix: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Sobrenome</label>
+              <label htmlFor="sobrenome" className="mb-1 block text-xs font-semibold text-copy">
+                Sobrenome
+              </label>
               <input
+                id="sobrenome"
                 value={provForm.lastNamePrefix}
                 onChange={(e) => setProvForm({ ...provForm, lastNamePrefix: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
+          {toast?.type === 'err' && (
+            <p role="alert" className="text-sm text-danger">
+              {toast.text}
+            </p>
+          )}
           <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setProvisionOpen(false)}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600"
-            >
+            <button type="button" onClick={() => setProvisionOpen(false)} className="btn secondary">
               Cancelar
             </button>
-            <button
-              type="submit"
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-            >
-              Provisionar Agora
+            <button type="submit" disabled={submitting} className="btn">
+              {submitting ? 'Provisionando…' : 'Provisionar caixas'}
             </button>
           </div>
         </form>

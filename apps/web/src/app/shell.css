@@ -1,0 +1,249 @@
+.workspace {
+  --rail: 230px;
+  --gutter: clamp(32px, 3.6vw, 64px);
+  --bar: 66px;
+  padding-left: var(--rail);
+}
+.workspace.collapsed {
+  --rail: 0px;
+}
+.collapsed > aside {
+  display: none;
+}
+.workspace > aside {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--rail);
+  border-right: 1px solid var(--line);
+}
+.sidebar {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  background: #f5f5f4;
+}
+.brand-row,
+.toolbar {
+  display: flex;
+  align-items: center;
+  min-height: var(--bar);
+  border-bottom: 1px solid var(--line);
+}
+.brand-row {
+  padding: 0 24px;
+  justify-content: space-between;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: -0.055em;
+}
+.brand img {
+  background: var(--ink);
+}
+.sidebar nav {
+  padding: 26px 14px;
+  margin-bottom: auto;
+}
+.sidebar section + section {
+  margin-top: 28px;
+}
+.sidebar h2 {
+  padding-left: 12px;
+  margin-bottom: 10px;
+}
+.sidebar nav a,
+.feedback {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  min-height: 41px;
+  margin-top: 2px;
+  color: #454545;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+}
+.sidebar nav a:hover,
+.feedback:hover,
+.icon-button:hover {
+  background: #0000000a;
+  color: var(--ink);
+}
+.sidebar nav a[aria-current] {
+  color: white;
+  background: var(--ink);
+}
+.sidebar svg,
+.toolbar svg {
+  flex: none;
+  stroke-width: 1.7;
+}
+.feedback {
+  margin: 12px 14px;
+}
+.profile {
+  border-top: 1px solid var(--line);
+  padding: 18px 14px 18px 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.profile > span {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  font: 500 13px var(--font-mono);
+  background: #e4e4e2;
+}
+.toolbar {
+  background: var(--canvas);
+  padding: 0 var(--gutter);
+  gap: 16px;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.toolbar > button {
+  margin-left: -10px;
+}
+.icon-button {
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--muted);
+}
+.icon-button:not(.hidden):not(.lg\:hidden) {
+  display: inline-flex;
+}
+.client-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-left: 1px solid var(--line);
+  padding-left: 22px;
+  min-width: 0;
+  position: relative;
+}
+.client-select select {
+  font-size: 14px;
+  font-weight: 550;
+  max-width: min(36vw, 420px);
+  min-width: 0;
+  padding: 4px 22px 4px 0;
+  appearance: none;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.client-select svg:last-child {
+  position: absolute;
+  right: 0;
+  pointer-events: none;
+  color: var(--muted);
+}
+.worker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font: 500 12px var(--font-mono);
+  color: var(--muted);
+}
+.worker span {
+  font: 450 13px var(--font-sans);
+  order: -1;
+  margin-right: 5px;
+}
+.worker::before {
+  content: '';
+  background: currentColor;
+  width: 7px;
+  height: 7px;
+}
+.worker[data-state='online'] {
+  color: var(--accent);
+}
+.worker[data-state='offline'] {
+  color: var(--warning);
+}
+.worker span {
+  color: var(--muted);
+}
+.workspace > main {
+  max-width: 1600px;
+  margin: auto;
+  padding: 36px var(--gutter) 64px;
+  outline: none;
+}
+.drawer {
+  margin: 0;
+  width: min(324px, 90vw);
+  max-height: none;
+  height: 100dvh;
+}
+.skip-link {
+  position: fixed;
+  z-index: 40;
+  top: -100px;
+  background: white;
+  padding: 12px;
+}
+.skip-link:focus {
+  top: 8px;
+}
+@media (max-width: 1023px) {
+  .workspace {
+    --rail: 0px;
+    --bar: 58px;
+  }
+  .workspace > aside {
+    display: none;
+  }
+  .icon-button.lg\:hidden {
+    display: inline-flex;
+  }
+  .sidebar nav a {
+    min-height: 44px;
+  }
+}
+@media (max-width: 639px) {
+  .workspace {
+    --gutter: 20px;
+  }
+  .workspace > main {
+    padding-top: 26px;
+  }
+  .toolbar {
+    gap: 10px;
+  }
+  .client-select {
+    padding-left: 0;
+    border: 0;
+  }
+  .client-select select {
+    max-width: 50vw;
+    min-height: 42px;
+  }
+  .worker {
+    gap: 5px;
+    font-size: 11px;
+  }
+  .worker span {
+    margin: 0;
+    font-size: 12px;
+  }
+  .toolbar:has(.btn) .worker {
+    display: none;
+  }
+  .toolbar .btn {
+    padding-inline: 8px;
+  }
+}

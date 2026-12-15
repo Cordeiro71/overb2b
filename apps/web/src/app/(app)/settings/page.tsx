@@ -4,18 +4,13 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
-  Bot,
   Building2,
   CheckCircle2,
   Cpu,
   ExternalLink,
-  KeyRound,
   Link2,
   RefreshCw,
   Save,
-  Server,
-  Shield,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import { OverRoiIdButton } from '@overroi/id-sdk/react';
@@ -245,7 +240,7 @@ function SettingsContent() {
   }
 
   if (!data) {
-    return <div className="h-48 animate-pulse rounded-xl bg-slate-200" />;
+    return <div className="h-48 animate-pulse bg-line" />;
   }
 
   const integ = data.integrations;
@@ -253,26 +248,35 @@ function SettingsContent() {
   const usage = overroi?.usage30d;
 
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
+    <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          Configurações &amp; Ecossistema OverRoi
-        </h1>
-        <p className="text-sm text-slate-500">
-          Identidade SSO, Equipes, Agência, OverAssist, Bot API e roteamento central de IA governados
-          pelo OverRoi ID.
-        </p>
+        <h1 className="page-title">Configurações</h1>
+        <p className="text-sm text-muted">Gerencie a organização, o OverRoi ID e as integrações.</p>
       </div>
 
+      <nav
+        aria-label="Seções de configurações"
+        className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium"
+      >
+        <a className="hover:text-accent underline underline-offset-4" href="#overroi">
+          OverRoi ID
+        </a>
+        <a className="hover:text-accent underline underline-offset-4" href="#organizacao">
+          Organização
+        </a>
+        <a className="hover:text-accent underline underline-offset-4" href="#provedores">
+          Provedores
+        </a>
+      </nav>
       {savedMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">
+        <div className="flex items-center gap-2 border border-line bg-positive px-4 py-3 text-sm font-medium text-accent">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           {savedMsg}
         </div>
       )}
 
       {errorMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-medium text-rose-800">
+        <div className="flex items-center gap-2 border border-line bg-negative px-4 py-3 text-sm font-medium text-danger">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           {errorMsg}
         </div>
@@ -280,12 +284,12 @@ function SettingsContent() {
 
       {/* Account Link CTA when logged in locally and not yet linked to OverRoi ID */}
       {overroi?.oidcEnabled && !overroi.linkedToOverRoi && (
-        <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-5 space-y-3">
-          <div className="flex items-center gap-2 text-sky-900">
-            <Link2 className="h-4 w-4 text-[#0369A1]" />
+        <div className="border border-rule bg-soft/60 p-5 space-y-3">
+          <div className="flex items-center gap-2 text-ink">
+            <Link2 className="h-4 w-4 text-accent" />
             <h2 className="text-sm font-semibold">Vincular sua conta ao OverRoi ID</h2>
           </div>
-          <p className="text-xs leading-relaxed text-slate-600">
+          <p className="text-xs leading-relaxed text-copy">
             Você entrou com e-mail e senha local. Vincule sua sessão ao seu <strong>OverRoi ID</strong>{' '}
             para ativar login único (SSO), cobrança centralizada de créditos de IA, Equipes, Agência e
             acesso por Bots.
@@ -303,20 +307,16 @@ function SettingsContent() {
       )}
 
       {/* OverRoi Ecosystem & Centralized AI Routing Card */}
-      <div className="rounded-xl border border-sky-200 bg-white p-6 shadow-xs space-y-5">
+      <div id="overroi" className="sheet space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#0369A1]" />
-              <h2 className="text-base font-semibold text-slate-900">
-                OverRoi ID &amp; Roteamento Central de IA
-              </h2>
+              <h2 className="text-base font-semibold text-ink">OverRoi ID e uso de IA</h2>
             </div>
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-xs text-muted">
               Chaves de provedor (OpenRouter / OpenAI / DeepSeek), tetos de gasto em dólar e créditos de
-              IA são gerenciados exclusivamente em{' '}
-              <strong>OverRoi ID › Admin › Chaves de IA</strong>. Nenhuma chave de IA é salva no
-              OverB2B.
+              IA são gerenciados exclusivamente em <strong>OverRoi ID › Admin › Chaves de IA</strong>.
+              Nenhuma chave de IA é salva no OverB2B.
             </p>
           </div>
 
@@ -325,7 +325,7 @@ function SettingsContent() {
               href={overroi.idUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-[#0369A1] hover:bg-sky-100"
+              className="inline-flex items-center gap-1.5 border border-rule bg-soft px-3 py-1.5 text-xs font-semibold text-accent hover:bg-line"
             >
               Abrir OverRoi ID
               <ExternalLink className="h-3.5 w-3.5" />
@@ -333,11 +333,9 @@ function SettingsContent() {
           )}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Motor de IA Ativo
-            </p>
+        <div className="grid gap-5 bg-soft p-5 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Motor de IA</p>
             <div className="mt-1.5 flex items-center gap-2">
               <Badge
                 variant={
@@ -354,57 +352,54 @@ function SettingsContent() {
                     : 'Cofre OverRoi ID'
                   : ai?.activeEngine === 'env_fallback'
                     ? 'Reserva Env'
-                    : 'Heurística Local'}
+                    : 'Heurística local'}
               </Badge>
             </div>
-            <p className="mt-1.5 text-[11px] text-slate-500">
+            <p className="mt-1.5 text-[11px] text-muted">
               Provedor: <strong>{ai?.activeProvider || 'nenhum'}</strong>
             </p>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Modelos Roteados
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Modelos de IA
             </p>
-            <div className="mt-1.5 space-y-1 text-[11px] text-slate-700">
+            <div className="mt-1.5 space-y-1 text-[11px] text-copy">
               <div className="truncate" title={ai?.modelFast}>
-                Triagem: <code className="font-mono text-[10px]">{ai?.modelFast || '—'}</code>
+                Triagem: <code className="font-mono text-xs">{ai?.modelFast || '—'}</code>
               </div>
               <div className="truncate" title={ai?.modelCopy}>
-                Copy/Draft: <code className="font-mono text-[10px]">{ai?.modelCopy || '—'}</code>
+                Copy/Draft: <code className="font-mono text-xs">{ai?.modelCopy || '—'}</code>
               </div>
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Superfícies do Ecossistema
-            </p>
-            <div className="mt-1.5 flex flex-wrap gap-1">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Integrações</p>
+            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
               <Badge variant={overroi?.oidcConfigured && overroi?.oidcEnabled ? 'success' : 'warning'}>
-                {overroi?.oidcConfigured && overroi?.oidcEnabled ? 'SSO Ativo' : 'SSO Pendente'}
+                {overroi?.oidcConfigured && overroi?.oidcEnabled ? 'SSO Ativo' : 'SSO pendente'}
               </Badge>
               <Badge variant={ai?.entitlementsEnabled ? 'success' : 'neutral'}>
-                {ai?.entitlementsEnabled ? 'Créditos On' : 'Créditos Off'}
+                {ai?.entitlementsEnabled ? 'Créditos ativos' : 'Créditos inativos'}
               </Badge>
               <Badge variant={ai?.overAssistEnabled ? 'success' : 'neutral'}>
-                {ai?.overAssistEnabled ? 'OverAssist' : 'Assist Off'}
+                {ai?.overAssistEnabled ? 'OverAssist' : 'Assist inativo'}
               </Badge>
               <Badge variant={ai?.botApiEnabled ? 'success' : 'neutral'}>
-                {ai?.botApiEnabled ? 'Bot API' : 'Bots Off'}
+                {ai?.botApiEnabled ? 'Bot API' : 'Bots inativos'}
               </Badge>
             </div>
           </div>
 
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
               Consumo IA (30d)
             </p>
-            <p className="mt-1 text-lg font-bold tabular-nums text-slate-900">
-              {usage?.calls ?? 0}{' '}
-              <span className="text-xs font-normal text-slate-500">chamadas</span>
+            <p className="mt-1 text-lg font-bold tabular-nums text-ink">
+              {usage?.calls ?? 0} <span className="text-xs font-normal text-muted">chamadas</span>
             </p>
-            <p className="text-[11px] tabular-nums text-slate-500">
+            <p className="text-[11px] tabular-nums text-muted">
               US$ {(usage?.costUsd ?? 0).toFixed(4)} •{' '}
               {workspace?.credits !== null && workspace?.credits !== undefined
                 ? `Saldo: ${workspace.credits} créd.`
@@ -415,20 +410,20 @@ function SettingsContent() {
 
         {/* Teams & Agency Sync Section */}
         {workspace?.linked && (workspace.teamEnabled || workspace.agencyEnabled) && (
-          <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2">
-            <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 space-y-2">
+          <div className="grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
+            <div className="border border-line bg-canvas/50 p-3.5 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                  <Users className="h-3.5 w-3.5 text-[#0369A1]" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <Users className="h-3.5 w-3.5 text-accent" />
                   Equipe OverRoi ID
                 </span>
                 <Badge variant={workspace.team ? 'success' : 'neutral'}>
                   {workspace.team ? `${workspace.teamMembersCount} membros` : 'Individual'}
                 </Badge>
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-muted">
                 Pagador de créditos resolvido:{' '}
-                <code className="font-mono text-[10px]">
+                <code className="font-mono text-xs">
                   {workspace.payerSub ? `${workspace.payerSub.slice(0, 12)}…` : '—'}
                 </code>
               </p>
@@ -436,17 +431,17 @@ function SettingsContent() {
                 type="button"
                 disabled={syncing}
                 onClick={() => handleSyncWorkspace('sync_team_payer')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 border border-rule bg-white px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-canvas disabled:opacity-60"
               >
                 <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
                 Sincronizar Pagador da Equipe
               </button>
             </div>
 
-            <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 space-y-2">
+            <div className="border border-line bg-canvas/50 p-3.5 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
-                  <Building2 className="h-3.5 w-3.5 text-[#0369A1]" />
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <Building2 className="h-3.5 w-3.5 text-accent" />
                   Agência OverRoi ID
                 </span>
                 <Badge variant={workspace.agency?.staff ? 'success' : 'neutral'}>
@@ -455,14 +450,14 @@ function SettingsContent() {
                     : 'Sem perfil agência'}
                 </Badge>
               </div>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-muted">
                 Sincroniza clientes da casa e vincula cada carteira <code>payer_overroi_sub</code>.
               </p>
               <button
                 type="button"
                 disabled={syncing || !workspace.agency?.staff}
                 onClick={() => handleSyncWorkspace('sync_agency_clients')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 border border-rule bg-white px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-canvas disabled:opacity-60"
               >
                 <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
                 Importar Clientes da Agência
@@ -472,13 +467,13 @@ function SettingsContent() {
         )}
 
         {usage && usage.breakdown.length > 0 && (
-          <div className="overflow-hidden rounded-lg border border-slate-200">
-            <div className="flex items-center gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700">
-              <Cpu className="h-3.5 w-3.5 text-[#0369A1]" />
+          <div className="overflow-hidden border border-line">
+            <div className="flex items-center gap-2 border-b border-line bg-canvas px-3.5 py-2 text-xs font-semibold text-copy">
+              <Cpu className="h-3.5 w-3.5 text-accent" />
               Detalhamento de Roteamento de IA (últimos 30 dias)
             </div>
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-100 bg-white text-[11px] uppercase text-slate-400">
+              <thead className="border-b border-line bg-white text-[11px] uppercase text-muted">
                 <tr>
                   <th className="px-3.5 py-2">Função</th>
                   <th className="px-3.5 py-2">Modelo</th>
@@ -487,22 +482,22 @@ function SettingsContent() {
                   <th className="px-3.5 py-2 text-right">Custo (US$)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 bg-white">
+              <tbody className="divide-y divide-line bg-white">
                 {usage.breakdown.map((row, idx) => (
                   <tr key={`${row.kind}-${row.model}-${idx}`}>
-                    <td className="px-3.5 py-2 font-medium text-slate-800">
+                    <td className="px-3.5 py-2 font-medium text-ink">
                       {KIND_LABELS[row.kind] || row.kind}
                     </td>
-                    <td className="px-3.5 py-2 font-mono text-[11px] text-slate-600">
-                      {row.model}
+                    <td className="px-3.5 py-2 font-mono text-[11px] text-copy">{row.model}</td>
+                    <td className="px-3.5 py-2 text-muted">
+                      {row.keySource === 'overroi_vault'
+                        ? 'Cofre OverRoi ID'
+                        : row.keySource === 'heuristic'
+                          ? 'Heurística local'
+                          : 'Reserva Env'}
                     </td>
-                    <td className="px-3.5 py-2 text-slate-500">
-                      {row.keySource === 'overroi_vault' ? 'Cofre OverRoi ID' : 'Reserva Env'}
-                    </td>
-                    <td className="px-3.5 py-2 text-right tabular-nums text-slate-700">
-                      {row.calls}
-                    </td>
-                    <td className="px-3.5 py-2 text-right tabular-nums text-slate-700">
+                    <td className="px-3.5 py-2 text-right tabular-nums text-copy">{row.calls}</td>
+                    <td className="px-3.5 py-2 text-right tabular-nums text-copy">
                       {row.costUsd.toFixed(5)}
                     </td>
                   </tr>
@@ -514,30 +509,34 @@ function SettingsContent() {
       </div>
 
       <form onSubmit={handleSave} className="space-y-6">
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+        <div id="organizacao" className="sheet space-y-4">
           <div className="flex items-center gap-2">
-            <Shield className="h-4 w-4 text-[#0369A1]" />
-            <h2 className="text-base font-semibold text-slate-900">Organização / Tenant</h2>
+            <h2 className="text-base font-semibold text-ink">Organização</h2>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Nome da Organização
+              <label
+                htmlFor="nome-da-organizacao"
+                className="mb-1 block text-xs font-semibold text-copy"
+              >
+                Nome da organização
               </label>
               <input
+                id="nome-da-organizacao"
                 value={orgName}
                 onChange={(e) => setOrgName(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Modo / Plano SaaS
+              <label htmlFor="plano" className="mb-1 block text-xs font-semibold text-copy">
+                Plano
               </label>
               <select
+                id="plano"
                 value={plan}
                 onChange={(e) => setPlan(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               >
                 <option value="agency_starter">Agency Starter (Multi-cliente)</option>
                 <option value="saas_growth">SaaS Growth</option>
@@ -548,31 +547,29 @@ function SettingsContent() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Webhook Padrão de Leads Quentes (HTTPS obrigatório — Slack / WhatsApp / n8n)
+            <label htmlFor="lead-webhook" className="mb-1 block text-xs font-semibold text-copy">
+              Webhook de leads interessados (HTTPS)
             </label>
             <input
               type="url"
+              id="lead-webhook"
               value={defaultWebhookUrl}
               onChange={(e) => setDefaultWebhookUrl(e.target.value)}
               placeholder="https://seu-n8n-no-dokploy.com/webhook/overb2b"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full border border-rule px-3 py-2 text-sm"
             />
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
+        <div id="provedores" className="sheet space-y-4">
           <div className="flex items-center gap-2">
-            <KeyRound className="h-4 w-4 text-[#0369A1]" />
-            <h2 className="text-base font-semibold text-slate-900">
-              Provedores de Infraestrutura de E-mail (Opcionais)
-            </h2>
+            <h2 className="text-base font-semibold text-ink">Provedores de e-mail e validação</h2>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
+                <label htmlFor="millionverifier-api-key" className="text-xs font-semibold text-copy">
                   MillionVerifier API Key
                 </label>
                 <Badge variant={integ.millionVerifierConfigured ? 'success' : 'neutral'}>
@@ -580,33 +577,37 @@ function SettingsContent() {
                 </Badge>
               </div>
               <input
+                id="millionverifier-api-key"
                 type="password"
                 value={millionVerifierApiKey}
                 onChange={(e) => setMillionVerifierApiKey(e.target.value)}
                 placeholder={integ.millionVerifierMasked || 'Cole para validação profunda'}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">Reoon API Key</label>
+                <label htmlFor="reoon-api-key" className="text-xs font-semibold text-copy">
+                  Reoon API Key
+                </label>
                 <Badge variant={integ.reoonConfigured ? 'success' : 'neutral'}>
                   {integ.reoonConfigured ? 'Ativo' : 'Não configurado'}
                 </Badge>
               </div>
               <input
+                id="reoon-api-key"
                 type="password"
                 value={reoonApiKey}
                 onChange={(e) => setReoonApiKey(e.target.value)}
                 placeholder={integ.reoonMasked || 'Opcional'}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
+                <label htmlFor="zapmail-api-key-google-m365" className="text-xs font-semibold text-copy">
                   Zapmail API Key (Google/M365)
                 </label>
                 <Badge variant={integ.zapmailConfigured ? 'success' : 'neutral'}>
@@ -614,17 +615,18 @@ function SettingsContent() {
                 </Badge>
               </div>
               <input
+                id="zapmail-api-key-google-m365"
                 type="password"
                 value={zapmailApiKey}
                 onChange={(e) => setZapmailApiKey(e.target.value)}
                 placeholder={integ.zapmailMasked || 'Provisionamento 1-clique'}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
 
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
+                <label htmlFor="maildoso-api-key-smtp" className="text-xs font-semibold text-copy">
                   Maildoso API Key (SMTP)
                 </label>
                 <Badge variant={integ.maildosoConfigured ? 'success' : 'neutral'}>
@@ -632,17 +634,21 @@ function SettingsContent() {
                 </Badge>
               </div>
               <input
+                id="maildoso-api-key-smtp"
                 type="password"
                 value={maildosoApiKey}
                 onChange={(e) => setMaildosoApiKey(e.target.value)}
                 placeholder={integ.maildosoMasked || 'Provisionamento 1-clique'}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
 
             <div className="sm:col-span-2">
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
+                <label
+                  htmlFor="instantly-api-v2-ponte-warmup-fase-1"
+                  className="text-xs font-semibold text-copy"
+                >
                   Instantly API v2 (Ponte Warmup Fase 1)
                 </label>
                 <Badge variant={integ.instantlyConfigured ? 'success' : 'neutral'}>
@@ -650,53 +656,42 @@ function SettingsContent() {
                 </Badge>
               </div>
               <input
+                id="instantly-api-v2-ponte-warmup-fase-1"
                 type="password"
                 value={instantlyApiKey}
                 onChange={(e) => setInstantlyApiKey(e.target.value)}
                 placeholder={integ.instantlyMasked || 'Opcional para modo híbrido'}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
           <div className="flex justify-end pt-2">
-            <button
-              type="submit"
-              disabled={saving}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#0369A1] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#075985] disabled:opacity-60"
-            >
+            <button type="submit" disabled={saving} className="btn disabled:opacity-60">
               <Save className="h-4 w-4" />
-              {saving ? 'Salvando...' : 'Salvar Configurações'}
+              {saving ? 'Salvando...' : 'Salvar configurações'}
             </button>
           </div>
         </div>
       </form>
 
-      <div className="rounded-xl border border-slate-200 bg-slate-900 p-6 text-slate-200 space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-white">
-            <Server className="h-4 w-4 text-emerald-400" />
-            <h2 className="text-sm font-semibold">Arquitetura Dokploy • Ecossistema OverRoi</h2>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-mono text-sky-300">
-            <Bot className="h-3 w-3" /> /overroi/v1
-          </span>
-        </div>
-        <p className="text-xs leading-relaxed text-slate-400">
+      <details className="border-t border-line py-4 text-sm">
+        <summary className="font-semibold">Informações técnicas do ambiente</summary>
+        <p className="mt-3 max-w-prose text-sm leading-relaxed text-muted">
           O OverB2B roda com 4 containers via <code>docker-compose.yml</code> (<strong>web</strong>,{' '}
           <strong>worker</strong>, <strong>postgres</strong> e <strong>redis</strong>), integrado ao
-          OverRoi ID (SSO OIDC + Back-Channel Logout + Cofre de IA + Créditos + Equipes/Agência),
-          overlay <strong>OverAssist</strong> e porta de automação <strong>Bot API / MCP</strong> em{' '}
+          OverRoi ID (SSO OIDC + Back-Channel Logout + Cofre de IA + Créditos + Equipes/Agência), overlay{' '}
+          <strong>OverAssist</strong> e porta de automação <strong>Bot API / MCP</strong> em{' '}
           <code>/overroi/v1</code>. Consulte <code>OVERROI-ECOSISTEMA.md</code>.
         </p>
-      </div>
+      </details>
     </div>
   );
 }
 
 export default function SettingsPage() {
   return (
-    <Suspense fallback={<div className="h-48 animate-pulse rounded-xl bg-slate-200" />}>
+    <Suspense fallback={<div className="h-48 animate-pulse bg-line" />}>
       <SettingsContent />
     </Suspense>
   );

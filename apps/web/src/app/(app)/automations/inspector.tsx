@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { previewSpintax } from '@/lib/preview';
 import { Eye, Sparkles, Trash2, Wand2 } from 'lucide-react';
 import type {
   AutomationNode,
@@ -35,26 +36,6 @@ export interface FlowGlobalSettings {
   mailboxIds: string[];
 }
 
-function previewTextClient(template: string): string {
-  const vars: Record<string, string> = {
-    first_name: 'Rodrigo',
-    nome: 'Rodrigo',
-    company: 'Fintech Alpha',
-    empresa: 'Fintech Alpha',
-    role: 'CTO',
-    cargo: 'CTO',
-  };
-  const withVars = template.replace(
-    /\{\{\s*([a-zA-Z0-9_]+)(?:\s*\|\s*([^}]+))?\s*\}\}/g,
-    (_m, key: string, fb?: string) => vars[key] || fb || '',
-  );
-  return withVars.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (m, inner: string) => {
-    if (!inner.includes('|')) return m;
-    const parts = inner.split('|');
-    return parts[Math.floor(Math.random() * parts.length)] || '';
-  });
-}
-
 function Segmented<T extends string>({
   value,
   options,
@@ -65,16 +46,15 @@ function Segmented<T extends string>({
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="grid grid-flow-col auto-cols-fr rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+    <div className="grid grid-flow-col auto-cols-fr border border-line bg-canvas p-0.5">
       {options.map((o) => (
         <button
           key={o.value}
+          aria-pressed={value === o.value}
           type="button"
           onClick={() => onChange(o.value)}
-          className={`rounded-md px-2 py-1.5 text-xs font-semibold transition ${
-            value === o.value
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'text-slate-600 hover:text-slate-900'
+          className={`px-2 py-1.5 text-xs font-semibold transition ${
+            value === o.value ? 'bg-ink text-white ' : 'text-copy hover:text-ink'
           }`}
         >
           {o.label}
@@ -144,11 +124,11 @@ function SendEmailInspector({
   return (
     <div className="space-y-4">
       {/* AI Copywriter collapsible panel */}
-      <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-3">
+      <div className="border border-rule bg-soft/50 p-3">
         <button
           type="button"
           onClick={() => setAiOpen((v) => !v)}
-          className="flex w-full items-center justify-between text-xs font-semibold text-indigo-800"
+          className="flex w-full items-center justify-between text-xs font-semibold text-ink"
         >
           <span className="inline-flex items-center gap-1.5">
             <Wand2 className="h-3.5 w-3.5" /> Escrever Copy com IA OverRoi (Spintax + Plain-Text)
@@ -159,36 +139,40 @@ function SendEmailInspector({
         {aiOpen && (
           <div className="mt-3 space-y-2.5">
             {aiError && (
-              <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-700">
+              <div className="border border-line bg-negative px-2.5 py-1.5 text-[11px] font-medium text-danger">
                 {aiError}
               </div>
             )}
             <input
+              aria-label="Oferta"
               value={offer}
               onChange={(e) => setOffer(e.target.value)}
               placeholder="O que você oferece? Ex: gerar 15 reuniões B2B/mês..."
-              className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs"
+              className="w-full border border-rule bg-white px-2.5 py-1.5 text-xs"
             />
             <input
+              aria-label="Público"
               value={audience}
               onChange={(e) => setAudience(e.target.value)}
               placeholder="Para quem? Ex: CTOs de Fintechs ou Diretores Industriais"
-              className="w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs"
+              className="w-full border border-rule bg-white px-2.5 py-1.5 text-xs"
             />
             <div className="grid grid-cols-2 gap-2">
               <select
+                aria-label="Etapa"
                 value={stepKind}
                 onChange={(e) => setStepKind(e.target.value as typeof stepKind)}
-                className="rounded-lg border border-indigo-200 bg-white px-2 py-1.5 text-xs"
+                className="border border-rule bg-white px-2 py-1.5 text-xs"
               >
                 <option value="opening">1º Toque (Abertura)</option>
                 <option value="followup">Follow-up na Thread</option>
                 <option value="breakup">Breakup (Último toque)</option>
               </select>
               <select
+                aria-label="Tom da mensagem"
                 value={tone}
                 onChange={(e) => setTone(e.target.value as typeof tone)}
-                className="rounded-lg border border-indigo-200 bg-white px-2 py-1.5 text-xs"
+                className="border border-rule bg-white px-2 py-1.5 text-xs"
               >
                 <option value="direto">Tom Direto</option>
                 <option value="consultivo">Tom Consultivo</option>
@@ -199,7 +183,7 @@ function SendEmailInspector({
               type="button"
               disabled={generating || !offer.trim()}
               onClick={handleGenerateAi}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="flex w-full items-center justify-center gap-1.5 bg-ink px-3 py-1.5 text-xs font-semibold text-white hover:bg-action disabled:opacity-60"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {generating ? 'Gerando copy...' : 'Gerar Copy Agora'}
@@ -209,27 +193,32 @@ function SendEmailInspector({
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-700">Assunto *</label>
+        <label htmlFor="assunto" className="mb-1 block text-xs font-semibold text-copy">
+          Assunto *
+        </label>
         <input
+          id="assunto"
           value={d.subject}
           onChange={(e) => set({ subject: e.target.value })}
           placeholder="{Dúvida rápida|Pergunta rápida} sobre {{company}}"
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium focus:border-indigo-500 focus:outline-none"
+          className="w-full border border-rule px-3 py-2 text-xs font-medium focus:border-accent"
         />
       </div>
 
       <div>
         <div className="mb-1 flex items-center justify-between">
-          <label className="text-xs font-semibold text-slate-700">Corpo (Plain-Text) *</label>
+          <label htmlFor="corpo" className="text-xs font-semibold text-copy">
+            Corpo (Plain-Text) *
+          </label>
           <button
             type="button"
             onClick={() => {
               setShowPreview((v) => !v);
               setPreviewTick((t) => t + 1);
             }}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline"
+            className="inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:underline"
           >
-            <Eye className="h-3 w-3" /> {showPreview ? 'Ocultar Preview' : 'Ver Preview'}
+            <Eye className="h-3 w-3" /> {showPreview ? 'Ocultar prévia' : 'Ver prévia'}
           </button>
         </div>
 
@@ -245,7 +234,7 @@ function SendEmailInspector({
               key={chip.label}
               type="button"
               onClick={() => insertToken(chip.token)}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50"
+              className="border border-line bg-canvas px-2 py-0.5 text-[11px] font-medium text-copy hover:border-rule hover:bg-soft"
             >
               {chip.label}
             </button>
@@ -253,41 +242,39 @@ function SendEmailInspector({
         </div>
 
         <textarea
+          id="corpo"
           rows={7}
           value={d.bodyText}
           onChange={(e) => set({ bodyText: e.target.value })}
           placeholder="Escreva um e-mail curto e natural (60 a 110 palavras)..."
-          className="w-full rounded-lg border border-slate-300 p-2.5 text-xs leading-relaxed focus:border-indigo-500 focus:outline-none"
+          className="w-full border border-rule p-2.5 text-xs leading-relaxed focus:border-accent"
         />
 
         {showPreview && (
-          <div
-            key={previewTick}
-            className="mt-2 rounded-lg border border-dashed border-indigo-200 bg-slate-50 p-3 text-xs"
-          >
+          <div key={previewTick} className="mt-2 border border-dashed border-rule bg-canvas p-3 text-xs">
             <div className="mb-1 flex items-center justify-between">
-              <span className="font-semibold text-indigo-700">Preview Spintax</span>
+              <span className="font-semibold text-accent">Prévia do e-mail</span>
               <button
                 type="button"
                 onClick={() => setPreviewTick((t) => t + 1)}
-                className="text-[11px] font-semibold text-indigo-600 hover:underline"
+                className="text-[11px] font-semibold text-accent hover:underline"
               >
                 Sortear outra variação
               </button>
             </div>
-            <p className="font-semibold text-slate-900">
+            <p className="font-semibold text-ink">
               {d.isReplyInThread ? 'Re: ' : ''}
-              {previewTextClient(d.subject)}
+              {previewSpintax(d.subject, previewTick)}
             </p>
-            <pre className="mt-1.5 whitespace-pre-wrap font-sans text-slate-600">
-              {previewTextClient(d.bodyText)}
+            <pre className="mt-1.5 whitespace-pre-wrap font-sans text-copy">
+              {previewSpintax(d.bodyText, previewTick)}
             </pre>
           </div>
         )}
       </div>
 
-      <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs">
-        <label className="flex items-center gap-2 font-medium text-slate-700">
+      <div className="space-y-2 border border-line bg-canvas p-3 text-xs">
+        <label className="flex items-center gap-2 font-medium text-copy">
           <input
             type="checkbox"
             checked={d.isReplyInThread}
@@ -295,7 +282,7 @@ function SendEmailInspector({
           />
           Enviar como resposta na mesma thread (Re:)
         </label>
-        <label className="flex items-center gap-2 font-medium text-slate-700">
+        <label className="flex items-center gap-2 font-medium text-copy">
           <input
             type="checkbox"
             checked={d.plainTextOnly}
@@ -306,15 +293,22 @@ function SendEmailInspector({
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-700">
+        <label
+          htmlFor="preferencia-de-caixa-remetente-mx"
+          className="mb-1 block text-xs font-semibold text-copy"
+        >
           Preferência de Caixa Remetente (MX)
         </label>
         <select
+          id="preferencia-de-caixa-remetente-mx"
           value={d.preferredMxGroup}
           onChange={(e) =>
-            set({ preferredMxGroup: e.target.value as AutomationNodeOf<'send_email'>['data']['preferredMxGroup'] })
+            set({
+              preferredMxGroup: e.target
+                .value as AutomationNodeOf<'send_email'>['data']['preferredMxGroup'],
+            })
           }
-          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+          className="w-full border border-rule px-3 py-2 text-xs"
         >
           <option value="auto">Automático (MX Routing / ESP Matching)</option>
           <option value="google">Forçar caixa Google Workspace</option>
@@ -341,14 +335,14 @@ export function NodeInspector({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+      <div className="flex items-center justify-between border-b border-line pb-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <NodeTile type={node.type} goal={goal} size="sm" />
           <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted">
               {NODE_TYPE_LABEL[node.type]}
             </p>
-            <p className="truncate text-sm font-bold text-slate-900">
+            <p className="truncate text-sm font-bold text-ink">
               {node.name || NODE_TYPE_LABEL[node.type]}
             </p>
           </div>
@@ -358,7 +352,7 @@ export function NodeInspector({
             type="button"
             onClick={onDelete}
             title="Excluir bloco"
-            className="rounded-lg border border-rose-200 bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
+            className="border border-line bg-negative p-1.5 text-danger hover:bg-negative"
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
@@ -366,22 +360,29 @@ export function NodeInspector({
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-700">Nome do Bloco</label>
+        <label htmlFor="nome-do-bloco" className="mb-1 block text-xs font-semibold text-copy">
+          Nome do Bloco
+        </label>
         <input
+          id="nome-do-bloco"
           value={node.name || ''}
           onChange={(e) => onChange({ ...node, name: e.target.value })}
           placeholder={NODE_TYPE_LABEL[node.type]}
-          className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:border-indigo-500 focus:outline-none"
+          className="w-full border border-rule px-3 py-1.5 text-xs focus:border-accent"
         />
       </div>
 
       {node.type === 'trigger' && (
         <div className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label
+              htmlFor="como-o-lead-entra-no-fluxo"
+              className="mb-1 block text-xs font-semibold text-copy"
+            >
               Como o lead entra no fluxo
             </label>
             <select
+              id="como-o-lead-entra-no-fluxo"
               value={node.data.trigger.kind}
               onChange={(e) => {
                 const kind = e.target.value as FlowTrigger['kind'];
@@ -397,7 +398,7 @@ export function NodeInspector({
                 }
                 onChange({ ...node, data: { ...node.data, trigger: nextTrigger } });
               }}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              className="w-full border border-rule px-3 py-2 text-xs"
             >
               <option value="lead_imported">Lead válido importado (automático no CSV)</option>
               <option value="manual_batch">Inscrição manual / em lote</option>
@@ -408,10 +409,14 @@ export function NodeInspector({
 
           {'mxFilter' in node.data.trigger && (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
+              <label
+                htmlFor="filtrar-provedor-mx-na-entrada"
+                className="mb-1 block text-xs font-semibold text-copy"
+              >
                 Filtrar provedor MX na entrada
               </label>
               <select
+                id="filtrar-provedor-mx-na-entrada"
                 value={node.data.trigger.mxFilter}
                 onChange={(e) => {
                   const t = node.data.trigger;
@@ -425,7 +430,7 @@ export function NodeInspector({
                     });
                   }
                 }}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                className="w-full border border-rule px-3 py-2 text-xs"
               >
                 {node.data.trigger.kind !== 'mx_segment' && (
                   <option value="all">Todos os provedores (Misto)</option>
@@ -438,9 +443,7 @@ export function NodeInspector({
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
-              Política de reentrada
-            </label>
+            <label className="mb-1 block text-xs font-semibold text-copy">Política de reentrada</label>
             <Segmented
               value={node.data.entryPolicy}
               options={[
@@ -455,16 +458,13 @@ export function NodeInspector({
       )}
 
       {node.type === 'send_email' && (
-        <SendEmailInspector
-          node={node}
-          onChange={(next) => onChange(next)}
-        />
+        <SendEmailInspector node={node} onChange={(next) => onChange(next)} />
       )}
 
       {node.type === 'wait' && (
         <div className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Tipo de Espera</label>
+            <label className="mb-1 block text-xs font-semibold text-copy">Tipo de Espera</label>
             <Segmented
               value={node.data.mode}
               options={[
@@ -484,18 +484,17 @@ export function NodeInspector({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label className="mb-1 block text-xs font-semibold text-copy">
               {node.data.mode === 'until_reply' ? 'Prazo máximo sem resposta' : 'Duração da pausa'}
             </label>
             <div className="flex gap-2">
               <input
+                aria-label="Duração"
                 type="number"
                 min={1}
                 max={365}
                 value={
-                  node.data.mode === 'until_reply'
-                    ? node.data.timeout.amount
-                    : node.data.duration.amount
+                  node.data.mode === 'until_reply' ? node.data.timeout.amount : node.data.duration.amount
                 }
                 onChange={(e) => {
                   const amount = Math.max(1, Number(e.target.value) || 1);
@@ -507,13 +506,12 @@ export function NodeInspector({
                         : { mode: 'duration', duration: { ...node.data.duration, amount } },
                   });
                 }}
-                className="w-20 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold"
+                className="w-20 border border-rule px-3 py-2 text-xs font-semibold"
               />
               <select
+                aria-label="Unidade de tempo"
                 value={
-                  node.data.mode === 'until_reply'
-                    ? node.data.timeout.unit
-                    : node.data.duration.unit
+                  node.data.mode === 'until_reply' ? node.data.timeout.unit : node.data.duration.unit
                 }
                 onChange={(e) => {
                   const unit = e.target.value as WaitUnit;
@@ -525,7 +523,7 @@ export function NodeInspector({
                         : { mode: 'duration', duration: { ...node.data.duration, unit } },
                   });
                 }}
-                className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                className="flex-1 border border-rule px-3 py-2 text-xs"
               >
                 <option value="minutes">Minutos</option>
                 <option value="hours">Horas</option>
@@ -534,7 +532,7 @@ export function NodeInspector({
               </select>
             </div>
             {node.data.mode === 'until_reply' && (
-              <p className="mt-2 rounded-lg bg-amber-50 p-2.5 text-[11px] leading-relaxed text-amber-800">
+              <p className="mt-2 bg-caution p-2.5 text-[11px] leading-relaxed text-warning">
                 Se o lead responder antes do prazo, o Worker desperta o fluxo na hora pela saída{' '}
                 <strong>Respondeu</strong> (verde). Caso contrário, segue pela saída{' '}
                 <strong>Sem resposta</strong> (âmbar).
@@ -547,21 +545,33 @@ export function NodeInspector({
       {node.type === 'condition' && (
         <div className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">
+            <label
+              htmlFor="regra-de-ramificacao-sim-nao"
+              className="mb-1 block text-xs font-semibold text-copy"
+            >
               Regra de Ramificação (Sim / Não)
             </label>
             <select
+              id="regra-de-ramificacao-sim-nao"
               value={node.data.condition.kind}
               onChange={(e) => {
                 const kind = e.target.value as FlowCondition['kind'];
                 let nextCond: FlowCondition;
                 if (kind === 'replied') nextCond = { kind: 'replied' };
-                else if (kind === 'ai_category') nextCond = { kind: 'ai_category', category: 'interested' };
-                else if (kind === 'mx_provider') nextCond = { kind: 'mx_provider', provider: 'microsoft' };
-                else nextCond = { kind: 'lead_field', field: 'role_title', op: 'contains', value: 'diretor' };
+                else if (kind === 'ai_category')
+                  nextCond = { kind: 'ai_category', category: 'interested' };
+                else if (kind === 'mx_provider')
+                  nextCond = { kind: 'mx_provider', provider: 'microsoft' };
+                else
+                  nextCond = {
+                    kind: 'lead_field',
+                    field: 'role_title',
+                    op: 'contains',
+                    value: 'diretor',
+                  };
                 onChange({ ...node, data: { condition: nextCond } });
               }}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              className="w-full border border-rule px-3 py-2 text-xs"
             >
               <option value="replied">Lead respondeu algum e-mail?</option>
               <option value="ai_category">Categoria IA na Unibox é...</option>
@@ -572,6 +582,7 @@ export function NodeInspector({
 
           {node.data.condition.kind === 'ai_category' && (
             <select
+              aria-label="Categoria da resposta"
               value={node.data.condition.category}
               onChange={(e) =>
                 onChange({
@@ -579,12 +590,13 @@ export function NodeInspector({
                   data: {
                     condition: {
                       kind: 'ai_category',
-                      category: e.target.value as 'interested' | 'info_requested' | 'ooo' | 'not_interested',
+                      category: e.target.value as
+                        'interested' | 'info_requested' | 'ooo' | 'not_interested',
                     },
                   },
                 })
               }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              className="w-full border border-rule px-3 py-2 text-xs"
             >
               <option value="interested">Interessado (Lead Quente)</option>
               <option value="info_requested">Pediu mais informações</option>
@@ -595,6 +607,7 @@ export function NodeInspector({
 
           {node.data.condition.kind === 'mx_provider' && (
             <select
+              aria-label="Provedor MX"
               value={node.data.condition.provider}
               onChange={(e) =>
                 onChange({
@@ -607,7 +620,7 @@ export function NodeInspector({
                   },
                 })
               }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              className="w-full border border-rule px-3 py-2 text-xs"
             >
               <option value="microsoft">Microsoft 365 / Outlook (Enterprise)</option>
               <option value="google">Google Workspace / Gmail</option>
@@ -620,6 +633,7 @@ export function NodeInspector({
             <div className="space-y-2">
               <div className="grid grid-cols-2 gap-2">
                 <select
+                  aria-label="Campo do lead"
                   value={node.data.condition.field}
                   onChange={(e) =>
                     node.data.condition.kind === 'lead_field' &&
@@ -628,12 +642,13 @@ export function NodeInspector({
                       data: {
                         condition: {
                           ...node.data.condition,
-                          field: e.target.value as 'role_title' | 'company' | 'website' | 'email' | 'tag',
+                          field: e.target.value as
+                            'role_title' | 'company' | 'website' | 'email' | 'tag',
                         },
                       },
                     })
                   }
-                  className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  className="border border-rule px-2 py-1.5 text-xs"
                 >
                   <option value="role_title">Cargo</option>
                   <option value="company">Empresa</option>
@@ -642,6 +657,7 @@ export function NodeInspector({
                   <option value="tag">Tag / Variável</option>
                 </select>
                 <select
+                  aria-label="Operador"
                   value={node.data.condition.op}
                   onChange={(e) =>
                     node.data.condition.kind === 'lead_field' &&
@@ -655,7 +671,7 @@ export function NodeInspector({
                       },
                     })
                   }
-                  className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                  className="border border-rule px-2 py-1.5 text-xs"
                 >
                   <option value="contains">contém</option>
                   <option value="not_contains">não contém</option>
@@ -665,6 +681,7 @@ export function NodeInspector({
               </div>
               {node.data.condition.op !== 'is_set' && (
                 <input
+                  aria-label="Valor"
                   value={node.data.condition.value}
                   onChange={(e) =>
                     node.data.condition.kind === 'lead_field' &&
@@ -674,7 +691,7 @@ export function NodeInspector({
                     })
                   }
                   placeholder="Ex: diretor, cto, socio"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                  className="w-full border border-rule px-3 py-2 text-xs"
                 />
               )}
             </div>
@@ -685,11 +702,16 @@ export function NodeInspector({
       {node.type === 'split' && (
         <div className="space-y-3">
           <div>
-            <div className="mb-1 flex justify-between text-xs font-semibold text-slate-700">
-              <span>{node.data.labelA}: {node.data.percentA}%</span>
-              <span>{node.data.labelB}: {100 - node.data.percentA}%</span>
+            <div className="mb-1 flex justify-between text-xs font-semibold text-copy">
+              <span>
+                {node.data.labelA}: {node.data.percentA}%
+              </span>
+              <span>
+                {node.data.labelB}: {100 - node.data.percentA}%
+              </span>
             </div>
             <input
+              aria-label="Percentual do ramo A"
               type="range"
               min={10}
               max={90}
@@ -703,19 +725,25 @@ export function NodeInspector({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">Nome Ramo A</label>
+              <label htmlFor="nome-ramo-a" className="mb-1 block text-[11px] font-semibold text-copy">
+                Nome Ramo A
+              </label>
               <input
+                id="nome-ramo-a"
                 value={node.data.labelA}
                 onChange={(e) => onChange({ ...node, data: { ...node.data, labelA: e.target.value } })}
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="w-full border border-rule px-2.5 py-1.5 text-xs"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold text-slate-600">Nome Ramo B</label>
+              <label htmlFor="nome-ramo-b" className="mb-1 block text-[11px] font-semibold text-copy">
+                Nome Ramo B
+              </label>
               <input
+                id="nome-ramo-b"
                 value={node.data.labelB}
                 onChange={(e) => onChange({ ...node, data: { ...node.data, labelB: e.target.value } })}
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="w-full border border-rule px-2.5 py-1.5 text-xs"
               />
             </div>
           </div>
@@ -725,8 +753,11 @@ export function NodeInspector({
       {node.type === 'update_lead' && (
         <div className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Ação no Lead</label>
+            <label htmlFor="acao-no-lead" className="mb-1 block text-xs font-semibold text-copy">
+              Ação no Lead
+            </label>
             <select
+              id="acao-no-lead"
               value={node.data.action}
               onChange={(e) =>
                 onChange({
@@ -737,7 +768,7 @@ export function NodeInspector({
                   },
                 })
               }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+              className="w-full border border-rule px-3 py-2 text-xs"
             >
               <option value="add_tag">Aplicar Tag / Estágio</option>
               <option value="set_custom_var">Definir Propriedade Customizada</option>
@@ -747,16 +778,18 @@ export function NodeInspector({
           {node.data.action !== 'add_suppression' && (
             <div className="grid grid-cols-2 gap-2">
               <input
+                aria-label="Chave"
                 value={node.data.key}
                 onChange={(e) => onChange({ ...node, data: { ...node.data, key: e.target.value } })}
                 placeholder="Chave (ex: tag)"
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="border border-rule px-2.5 py-1.5 text-xs"
               />
               <input
+                aria-label="Valor"
                 value={node.data.value}
                 onChange={(e) => onChange({ ...node, data: { ...node.data, value: e.target.value } })}
                 placeholder="Valor (ex: vip)"
-                className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="border border-rule px-2.5 py-1.5 text-xs"
               />
             </div>
           )}
@@ -766,35 +799,43 @@ export function NodeInspector({
       {node.type === 'webhook' && (
         <div className="space-y-3">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">URL de Destino (POST JSON) *</label>
+            <label
+              htmlFor="url-de-destino-post-json"
+              className="mb-1 block text-xs font-semibold text-copy"
+            >
+              URL de Destino (POST JSON) *
+            </label>
             <input
+              id="url-de-destino-post-json"
               type="url"
               value={node.data.url}
               onChange={(e) => onChange({ ...node, data: { ...node.data, url: e.target.value } })}
               placeholder="https://n8n.seudominio.com/webhook/overb2b"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+              className="w-full border border-rule px-3 py-2 text-xs font-mono"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Nome do Evento</label>
+            <label htmlFor="nome-do-evento" className="mb-1 block text-xs font-semibold text-copy">
+              Nome do Evento
+            </label>
             <input
+              id="nome-do-evento"
               value={node.data.eventLabel}
-              onChange={(e) =>
-                onChange({ ...node, data: { ...node.data, eventLabel: e.target.value } })
-              }
+              onChange={(e) => onChange({ ...node, data: { ...node.data, eventLabel: e.target.value } })}
               placeholder="overb2b.hot_lead"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+              className="w-full border border-rule px-3 py-2 text-xs font-mono"
             />
           </div>
-          <p className="rounded-lg bg-cyan-50 p-2.5 text-[11px] text-cyan-900">
-            Ideal para disparar mensagens no WhatsApp (Evolution/OverZap), alertas no Slack ou criar card no CRM (LeadCore/Pipedrive).
+          <p className="bg-soft p-2.5 text-[11px] text-ink">
+            Ideal para disparar mensagens no WhatsApp (Evolution/OverZap), alertas no Slack ou criar card
+            no CRM (LeadCore/Pipedrive).
           </p>
         </div>
       )}
 
       {node.type === 'exit' && (
         <div className="space-y-2">
-          <label className="block text-xs font-semibold text-slate-700">Tipo de Saída</label>
+          <label className="block text-xs font-semibold text-copy">Tipo de Saída</label>
           <Segmented
             value={node.data.outcome}
             options={[
@@ -803,8 +844,9 @@ export function NodeInspector({
             ]}
             onChange={(outcome) => onChange({ ...node, data: { outcome } })}
           />
-          <p className="text-[11px] text-slate-500">
-            Saídas marcadas como <strong>Meta Alcançada</strong> ficam verdes no canvas e são contabilizadas separadamente como conversão.
+          <p className="text-[11px] text-muted">
+            Saídas marcadas como <strong>Meta Alcançada</strong> ficam verdes no canvas e são
+            contabilizadas separadamente como conversão.
           </p>
         </div>
       )}
@@ -826,43 +868,47 @@ export function FlowSettingsPanel({
   function toggleMailbox(id: string) {
     const exists = settings.mailboxIds.includes(id);
     onChange({
-      mailboxIds: exists
-        ? settings.mailboxIds.filter((x) => x !== id)
-        : [...settings.mailboxIds, id],
+      mailboxIds: exists ? settings.mailboxIds.filter((x) => x !== id) : [...settings.mailboxIds, id],
     });
   }
 
   return (
     <div className="space-y-4">
-      <div className="border-b border-slate-100 pb-3">
-        <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-600">
+      <div className="border-b border-line pb-3">
+        <p className="text-[11px] font-bold uppercase tracking-wider text-accent">
           Configurações do Fluxo
         </p>
-        <p className="text-sm font-bold text-slate-900">Regras de Disparo & Caixas</p>
+        <p className="text-sm font-bold text-ink">Regras de Disparo & Caixas</p>
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-700">Nome do Fluxo</label>
+        <label htmlFor="nome-do-fluxo" className="mb-1 block text-xs font-semibold text-copy">
+          Nome do Fluxo
+        </label>
         <input
+          id="nome-do-fluxo"
           value={settings.name}
           onChange={(e) => onChange({ name: e.target.value })}
-          className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium"
+          className="w-full border border-rule px-3 py-1.5 text-xs font-medium"
         />
       </div>
 
       <div>
-        <label className="mb-1 block text-xs font-semibold text-slate-700">Descrição</label>
+        <label htmlFor="descricao" className="mb-1 block text-xs font-semibold text-copy">
+          Descrição
+        </label>
         <textarea
+          id="descricao"
           rows={2}
           value={settings.description}
           onChange={(e) => onChange({ description: e.target.value })}
           placeholder="Objetivo, persona ou oferta desta sequência..."
-          className="w-full rounded-lg border border-slate-300 p-2 text-xs"
+          className="w-full border border-rule p-2 text-xs"
         />
       </div>
 
-      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
-        <label className="flex items-center gap-2 font-medium text-slate-700">
+      <div className="space-y-2 border border-line bg-canvas p-3 text-xs">
+        <label className="flex items-center gap-2 font-medium text-copy">
           <input
             type="checkbox"
             checked={settings.mxRoutingEnabled}
@@ -870,7 +916,7 @@ export function FlowSettingsPanel({
           />
           MX Routing automático (ESP Matching)
         </label>
-        <label className="flex items-center gap-2 font-medium text-slate-700">
+        <label className="flex items-center gap-2 font-medium text-copy">
           <input
             type="checkbox"
             checked={settings.plainTextOnly}
@@ -878,7 +924,7 @@ export function FlowSettingsPanel({
           />
           Plain-Text puro (sem pixel de abertura)
         </label>
-        <label className="flex items-center gap-2 font-medium text-slate-700">
+        <label className="flex items-center gap-2 font-medium text-copy">
           <input
             type="checkbox"
             checked={settings.stopOnReply}
@@ -890,57 +936,69 @@ export function FlowSettingsPanel({
 
       <div className="grid grid-cols-2 gap-2">
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-600">Jitter Mín (min)</label>
+          <label htmlFor="jitter-min-min" className="mb-1 block text-[11px] font-semibold text-copy">
+            Intervalo mín. (min)
+          </label>
           <input
+            id="jitter-min-min"
             type="number"
             min={1}
             value={settings.minDelayMinutes}
             onChange={(e) => onChange({ minDelayMinutes: Number(e.target.value) || 1 })}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+            className="w-full border border-rule px-2.5 py-1.5 text-xs"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-600">Jitter Máx (min)</label>
+          <label htmlFor="jitter-max-min" className="mb-1 block text-[11px] font-semibold text-copy">
+            Intervalo máx. (min)
+          </label>
           <input
+            id="jitter-max-min"
             type="number"
             min={2}
             value={settings.maxDelayMinutes}
             onChange={(e) => onChange({ maxDelayMinutes: Number(e.target.value) || 2 })}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+            className="w-full border border-rule px-2.5 py-1.5 text-xs"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-600">Início Janela</label>
+          <label htmlFor="inicio-janela" className="mb-1 block text-[11px] font-semibold text-copy">
+            Início dos envios
+          </label>
           <input
+            id="inicio-janela"
             type="time"
             value={settings.sendWindowStart}
             onChange={(e) => onChange({ sendWindowStart: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+            className="w-full border border-rule px-2.5 py-1.5 text-xs"
           />
         </div>
         <div>
-          <label className="mb-1 block text-[11px] font-semibold text-slate-600">Fim Janela</label>
+          <label htmlFor="fim-janela" className="mb-1 block text-[11px] font-semibold text-copy">
+            Fim dos envios
+          </label>
           <input
+            id="fim-janela"
             type="time"
             value={settings.sendWindowEnd}
             onChange={(e) => onChange({ sendWindowEnd: e.target.value })}
-            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+            className="w-full border border-rule px-2.5 py-1.5 text-xs"
           />
         </div>
       </div>
 
       <div>
-        <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+        <label className="mb-1.5 block text-xs font-semibold text-copy">
           Caixas em Rotação ({settings.mailboxIds.length})
         </label>
         <div className="max-h-48 space-y-1.5 overflow-y-auto">
           {mailboxes.length === 0 ? (
-            <p className="text-xs text-slate-400">Nenhuma caixa cadastrada.</p>
+            <p className="text-xs text-muted">Nenhuma caixa cadastrada.</p>
           ) : (
             mailboxes.map((m) => (
               <label
                 key={m.id}
-                className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 px-2.5 py-2 text-[11px] hover:bg-slate-50"
+                className="flex cursor-pointer items-center justify-between border border-line px-2.5 py-2 text-[11px] hover:bg-canvas"
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <input
@@ -948,7 +1006,7 @@ export function FlowSettingsPanel({
                     checked={settings.mailboxIds.includes(m.id)}
                     onChange={() => toggleMailbox(m.id)}
                   />
-                  <span className="truncate font-medium text-slate-800">{m.email}</span>
+                  <span className="truncate font-medium text-ink">{m.email}</span>
                 </span>
                 <span className="flex items-center gap-1 shrink-0">
                   <MxBadge provider={m.mx_group} />

@@ -2,18 +2,9 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import {
-  AlertTriangle,
-  ArrowUpRight,
-  Flame,
-  Inbox,
-  MailCheck,
-  Send,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
+import { ArrowUpRight, Plus, Upload } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
-import { AiCategoryBadge, KpiCard, MxBadge } from '@/components/ui';
+import { AiCategoryBadge, Metric } from '@/components/ui';
 
 interface DashboardData {
   kpis: {
@@ -39,6 +30,7 @@ interface DashboardData {
   };
   chart: Array<{
     stat_date: string;
+    day: number;
     emails_sent: number;
     warmup_sent: number;
     replies_received: number;
@@ -57,265 +49,303 @@ interface DashboardData {
   }>;
 }
 
+const number = new Intl.NumberFormat('pt-BR');
+const providers: Record<string, string> = {
+  google: 'Google Workspace',
+  microsoft: 'Microsoft 365',
+  other: 'Outros provedores',
+  unknown: 'Sem MX',
+  zoho: 'Zoho',
+};
+
+function Volume({ points }: { points: DashboardData['chart'] }) {
+  const [active, setActive] = useState<number | null>(null);
+  const max = Math.max(1, ...points.flatMap((p) => [p.emails_sent, p.warmup_sent]));
+  const unit = Math.pow(10, Math.floor(Math.log10(max / 4)));
+  const step = Math.max(1, Math.ceil(max / 4 / unit) * unit);
+  const last = points.length - 1;
+  const span = last > 0 ? points[last].day - points[0].day : 0;
+  const x = (i: number) => (span ? ((points[i].day - points[0].day) / span) * 100 : 50);
+  const y = (value: number) => 100 - (value / (step * 4)) * 100;
+  // A missing daily record is not a measurement. Break both lines across gaps.
+  const series = (key: 'emails_sent' | 'warmup_sent') =>
+    points
+      .map((p, i) => {
+        const command = i && p.day === points[i - 1].day + 1 ? 'L' : 'M';
+        return `${command}${x(i)},${y(p[key])}`;
+      })
+      .join(' ');
+  const labelVisible = (i: number, limit: number) => {
+    if (i === last || i === 0) return true;
+    const interval = Math.ceil((span + 1) / limit);
+    return (
+      (points[i].day - points[0].day) % interval === 0 && points[last].day - points[i].day >= interval
+    );
+  };
+  const period = points.length
+    ? last
+      ? `${points[0].stat_date} a ${points[last].stat_date}`
+      : points[0].stat_date
+    : 'Últimos 14 dias';
+  const focus = active === null ? undefined : points[active];
+  return (
+    <section className="volume">
+      <div className="flex flex-wrap justify-between items-center gap-4">
+        <div>
+          <h2 className="section-title">Volume de envios</h2>
+          <p className="text-muted text-xs mt-1">{period}</p>
+        </div>
+        <div className="legend">
+          <span>Prospecção</span>
+          <span>Warmup</span>
+        </div>
+      </div>
+      {!points.length ? (
+        <div className="empty-chart">
+          <p>Os envios diários aparecerão aqui.</p>
+          <Link href="/campaigns/new">
+            Criar campanha <ArrowUpRight size={15} />
+          </Link>
+        </div>
+      ) : (
+        <div
+          className="plot"
+          role="group"
+          aria-label="Envios por dia"
+          onPointerLeave={() => setActive(null)}
+        >
+          {[4, 3, 2, 1, 0].map((tick) => (
+            <div className="gridline" key={tick} style={{ top: 25 * (4 - tick) + '%' }}>
+              <span>{number.format(tick * step)}</span>
+            </div>
+          ))}
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <path d={series('warmup_sent')} stroke="#777" strokeWidth="1.6" strokeDasharray="5 4" />
+            <path d={series('emails_sent')} stroke="var(--accent)" strokeWidth="2.5" />
+          </svg>
+          {points.map((p, i) => (
+            <React.Fragment key={p.stat_date}>
+              <button
+                className="sample"
+                style={{ left: x(i) + '%', width: 100 / Math.max(1, span) + '%' }}
+                aria-label={`${p.stat_date}, ${p.emails_sent} envios, ${p.warmup_sent} de warmup, ${p.replies_received} respostas, ${p.bounces} bounces`}
+                onFocus={() => setActive(i)}
+                onBlur={() => setActive(null)}
+                onPointerEnter={() => setActive(i)}
+                onClick={() => setActive(i)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setActive(null);
+                }}
+              >
+                <i style={{ top: y(p.warmup_sent) + '%' }} />
+                <i style={{ top: y(p.emails_sent) + '%' }} />
+              </button>
+              {labelVisible(i, 8) && (
+                <span
+                  className={labelVisible(i, 4) ? 'date' : 'date extra'}
+                  style={{ left: x(i) + '%' }}
+                >
+                  {p.stat_date}
+                </span>
+              )}
+            </React.Fragment>
+          ))}
+          {focus && active !== null && (
+            <div className="probe" style={{ left: x(active) + '%' }}>
+              <div role="tooltip" style={x(active) > 50 ? { right: 6 } : { left: 6 }}>
+                <b>{focus.stat_date}</b>
+                <p>
+                  Prospecção <span>{focus.emails_sent}</span>
+                </p>
+                <p>
+                  Warmup <span>{focus.warmup_sent}</span>
+                </p>
+                <p>
+                  Respostas <span>{focus.replies_received}</span>
+                </p>
+                <p>
+                  Bounces <span>{focus.bounces}</span>
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function DashboardPage() {
   const { selectedClientId } = useClientScope();
   const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    setLoading(true);
+    const controller = new AbortController();
+    setData(null);
+    setError(false);
     const qs = selectedClientId ? `?clientId=${selectedClientId}` : '';
-    fetch(`/api/dashboard${qs}`)
-      .then((r) => r.json())
-      .then((d: DashboardData) => {
-        if (active) setData(d);
+    fetch(`/api/dashboard${qs}`, { signal: controller.signal })
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
       })
-      .finally(() => {
-        if (active) setLoading(false);
+      .then((d) => {
+        if (!controller.signal.aborted) setData(d);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
       });
-    return () => {
-      active = false;
-    };
-  }, [selectedClientId]);
+    return () => controller.abort();
+  }, [selectedClientId, attempt]);
 
-  if (loading || !data) {
+  if (error)
     return (
-      <div className="space-y-6">
-        <div className="h-8 w-56 animate-pulse rounded-lg bg-slate-200" />
-        <div className="grid gap-4 md:grid-cols-4">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-32 animate-pulse rounded-xl bg-slate-200" />
-          ))}
-        </div>
+      <div role="alert">
+        Não foi possível carregar os indicadores.{' '}
+        <button className="underline" onClick={() => setAttempt((a) => a + 1)}>
+          Tentar de novo
+        </button>
       </div>
     );
-  }
+  if (!data)
+    return (
+      <div role="status" className="space-y-8 animate-pulse">
+        <span className="sr-only">Carregando painel…</span>
+        <div className="h-10 w-48 bg-soft" />
+        <div className="h-36 bg-soft" />
+        <div className="h-64 bg-soft" />
+      </div>
+    );
 
-  const maxSent = Math.max(1, ...data.chart.map((c) => c.emails_sent + c.warmup_sent));
-  const totalMxLeads = Math.max(1, data.mxBreakdown.reduce((acc, x) => acc + x.total, 0));
+  const { kpis, mailboxes: boxes, mxBreakdown, hotThreads } = data;
+  const total = mxBreakdown.reduce((n, p) => n + p.total, 0);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="dashboard">
+      <div className="flex flex-wrap items-center justify-between gap-5">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Visão Geral de Entregabilidade
-          </h1>
-          <p className="text-sm text-slate-500">
-            Desempenho dos últimos 30 dias • {data.kpis.totalClients} cliente(s) •{' '}
-            {data.kpis.activeCampaigns} campanha(s) ativa(s)
+          <h1 className="page-title">Visão geral</h1>
+          <p className="text-sm text-muted">
+            Últimos 30 dias
+            {!selectedClientId && (
+              <>
+                {' '}
+                · {kpis.totalClients} {kpis.totalClients === 1 ? 'cliente' : 'clientes'} ·{' '}
+                {kpis.activeCampaigns}{' '}
+                {kpis.activeCampaigns === 1 ? 'campanha ativa' : 'campanhas ativas'}
+              </>
+            )}
           </p>
         </div>
-        <div className="flex items-center gap-3">
-          <Link
-            href="/mailboxes"
-            className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            + Conectar Caixa
+        <div className="flex flex-wrap gap-2">
+          <Link className="btn secondary" href="/leads?import=1">
+            <Upload /> Importar leads
           </Link>
-          <Link
-            href="/leads"
-            className="rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            + Importar CSV
+          <Link className="btn" href="/automations?new=1">
+            <Plus /> Novo fluxo
           </Link>
         </div>
       </div>
 
-      {/* KPI Row */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
-          label="Disparos (30d)"
-          value={data.kpis.sent30d.toLocaleString('pt-BR')}
-          sublabel={`Hoje: ${data.mailboxes.sentToday} / ${data.mailboxes.dailyCapacity} cap. diária`}
-          icon={<Send className="h-5 w-5" />}
+      <section className="metrics" aria-label="Indicadores dos últimos 30 dias">
+        <Metric
+          label="E-mails enviados"
+          value={number.format(kpis.sent30d)}
+          sublabel={`+${number.format(kpis.warmup30d)} de warmup`}
         />
-        <KpiCard
-          label="Respostas & Taxa"
-          value={`${data.kpis.replyRate}%`}
-          sublabel={`${data.kpis.replies30d} respostas • ${data.kpis.interested30d} leads quentes`}
-          icon={<Inbox className="h-5 w-5" />}
-          tone="success"
+        <Metric
+          label="Taxa de resposta"
+          value={number.format(kpis.replyRate) + '%'}
+          tone={kpis.replyRate ? 'success' : 'default'}
+          sublabel={`${kpis.replies30d} ${kpis.replies30d === 1 ? 'resposta' : 'respostas'} · ${kpis.interested30d} ${kpis.interested30d === 1 ? 'interessado' : 'interessados'}`}
         />
-        <KpiCard
-          label="Saúde DNS & Bounce"
-          value={`${data.mailboxes.avgDnsScore}/100`}
-          sublabel={`Taxa de bounce: ${data.kpis.bounceRate}% (limite 2%)`}
-          icon={
-            data.kpis.bounceRate >= 2 ? (
-              <AlertTriangle className="h-5 w-5" />
-            ) : (
-              <ShieldCheck className="h-5 w-5" />
-            )
+        <Metric
+          label="Taxa de bounce"
+          value={number.format(kpis.bounceRate) + '%'}
+          tone={kpis.bounceRate >= 2 ? 'danger' : 'default'}
+          sublabel={`${kpis.bounces30d} ${kpis.bounces30d === 1 ? 'devolução' : 'devoluções'} · limite de 2%`}
+        />
+        <Metric
+          label="Caixas disponíveis"
+          value={
+            <>
+              {boxes.activeReady}
+              <span> / {boxes.total}</span>
+            </>
           }
-          tone={data.kpis.bounceRate >= 2 ? 'danger' : 'success'}
+          sublabel={`${boxes.warming} em warmup · DNS ${boxes.total ? boxes.avgDnsScore + '/100' : '—'}`}
         />
-        <KpiCard
-          label="Caixas & Warmup"
-          value={`${data.mailboxes.activeReady} / ${data.mailboxes.total}`}
-          sublabel={`${data.mailboxes.warming} aquecendo • ${data.kpis.warmup30d} warmups (30d)`}
-          icon={<Flame className="h-5 w-5" />}
-          tone="warning"
-        />
-      </div>
+      </section>
 
-      {/* Charts + MX Breakdown */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Daily Activity Bar Chart */}
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">
-                Volume Diário: Cold Email vs. Warmup
-              </h2>
-              <p className="text-xs text-slate-500">Últimos 14 dias</p>
-            </div>
-            <div className="flex items-center gap-4 text-xs text-slate-600">
-              <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-xs bg-indigo-600" /> Cold Emails
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-xs bg-amber-400" /> Warmup
-              </span>
-            </div>
-          </div>
-
-          {data.chart.length === 0 ? (
-            <div className="flex h-48 items-center justify-center rounded-lg border border-dashed border-slate-200 text-sm text-slate-400">
-              Nenhum disparo registrado ainda. Ative uma campanha ou conecte uma caixa.
-            </div>
-          ) : (
-            <div className="flex h-52 items-end gap-2 pt-4">
-              {data.chart.map((point) => {
-                const coldH = Math.round((point.emails_sent / maxSent) * 100);
-                const warmH = Math.round((point.warmup_sent / maxSent) * 100);
-                return (
-                  <div key={point.stat_date} className="flex flex-1 flex-col items-center gap-2">
-                    <div
-                      className="flex h-40 w-full max-w-[36px] flex-col justify-end gap-0.5"
-                      title={`${point.stat_date}: ${point.emails_sent} cold, ${point.warmup_sent} warmup, ${point.replies_received} respostas`}
-                    >
-                      <div
-                        className="w-full rounded-t-sm bg-amber-400/90 transition-all"
-                        style={{ height: `${Math.max(warmH, point.warmup_sent > 0 ? 4 : 0)}%` }}
-                      />
-                      <div
-                        className="w-full rounded-b-sm bg-indigo-600 transition-all"
-                        style={{ height: `${Math.max(coldH, point.emails_sent > 0 ? 6 : 0)}%` }}
-                      />
-                    </div>
-                    <span className="text-[11px] font-medium text-slate-500 tabular-nums">
-                      {point.stat_date}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* MX Routing Breakdown */}
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Roteamento MX (Leads)</h2>
-              <p className="text-xs text-slate-500">ESP Matching automático da base</p>
-            </div>
-            <MailCheck className="h-5 w-5 text-indigo-600" />
-          </div>
-
-          {data.mxBreakdown.length === 0 ? (
-            <p className="text-sm text-slate-400">
-              Importe leads para mapear provedores MX (Google, Microsoft 365, BR).
+      <div className="report">
+        <Volume points={data.chart} />
+        <section className="providers">
+          <h2 className="section-title">Distribuição MX</h2>
+          <p className="text-muted text-xs mt-1">{number.format(total)} leads por provedor</p>
+          {mxBreakdown.map((item) => {
+            const pct = total ? (item.total / total) * 100 : 0;
+            return (
+              <div key={item.mx_provider} className="distribution">
+                <div>
+                  {providers[item.mx_provider] || item.mx_provider}
+                  <span className="ml-auto tabular-nums text-muted">{number.format(item.total)}</span>
+                  <span className="tabular-nums">{Math.round(pct)}%</span>
+                </div>
+                <div className="track">
+                  <div style={{ width: pct + '%' }} />
+                </div>
+              </div>
+            );
+          })}
+          {!total && (
+            <p className="text-muted text-sm mt-6">
+              Importe leads para identificar seus provedores de e-mail.
             </p>
-          ) : (
-            <div className="space-y-4">
-              {data.mxBreakdown.map((item) => {
-                const pct = Math.round((item.total / totalMxLeads) * 100);
-                return (
-                  <div key={item.mx_provider} className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <MxBadge provider={item.mx_provider} />
-                      <span className="font-semibold text-slate-700 tabular-nums">
-                        {item.total} ({pct}%)
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className={`h-full rounded-full ${
-                          item.mx_provider === 'google'
-                            ? 'bg-blue-500'
-                            : item.mx_provider === 'microsoft'
-                              ? 'bg-indigo-600'
-                              : 'bg-slate-400'
-                        }`}
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           )}
-
-          <div className="mt-6 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-            <strong>Dica de entregabilidade:</strong> mantenha caixas Microsoft 365 ativas para
-            leads com MX Outlook/O365 e caixas Google para leads Gmail/Workspace.
-          </div>
-        </div>
+          <Link href="/leads">
+            Ver leads <ArrowUpRight size={15} />
+          </Link>
+        </section>
       </div>
 
-      {/* Hot Leads from Unibox */}
-      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-emerald-600" />
-            <h2 className="text-base font-semibold text-slate-900">
-              Leads Quentes Detectados pela IA (Unibox)
-            </h2>
-          </div>
-          <Link
-            href="/unibox"
-            className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700"
-          >
-            Abrir Unibox completa <ArrowUpRight className="h-3.5 w-3.5" />
+      <section>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <h2 className="section-title">Respostas de interesse</h2>
+          <Link href="/unibox">
+            Abrir Unibox <ArrowUpRight size={15} />
           </Link>
         </div>
-
-        {data.hotThreads.length === 0 ? (
-          <p className="py-6 text-center text-sm text-slate-400">
-            Nenhuma resposta quente ainda. Assim que chegarem respostas via IMAP, a IA classificará aqui.
+        {!hotThreads.length && (
+          <p className="text-sm text-muted">
+            Quando um lead mostrar interesse ou pedir informações, a conversa aparecerá aqui.
           </p>
-        ) : (
-          <div className="divide-y divide-slate-100">
-            {data.hotThreads.map((t) => (
-              <Link
-                key={t.id}
-                href={`/unibox?threadId=${t.id}`}
-                className="flex flex-wrap items-center justify-between gap-3 py-3.5 transition-colors hover:bg-slate-50/80 px-2 rounded-lg"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-sm text-slate-900">
-                      {t.contact_name || t.contact_email}
-                    </span>
-                    <AiCategoryBadge category={t.ai_category} />
-                    {t.client_name && (
-                      <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                        {t.client_name}
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-0.5 truncate text-xs text-slate-600">
-                    {t.ai_summary || t.subject}
-                  </p>
-                </div>
-                <span className="text-xs font-medium text-indigo-600">Responder →</span>
-              </Link>
-            ))}
-          </div>
         )}
+        {hotThreads.map((t) => (
+          <Link className="reply-row" key={t.id} href={`/unibox?threadId=${t.id}`}>
+            <div className="min-w-0">
+              <p className="truncate font-semibold">{t.contact_name || t.contact_email}</p>
+              <p className="text-xs text-muted truncate">{t.client_name}</p>
+            </div>
+            <p className="truncate text-copy">{t.ai_summary || t.subject}</p>
+            <AiCategoryBadge category={t.ai_category} />
+            <span>
+              Responder <ArrowUpRight size={15} />
+            </span>
+          </Link>
+        ))}
+      </section>
+      <div className="capacity">
+        <p>
+          Envios de hoje{' '}
+          <span className="tabular-nums">
+            {boxes.sentToday} / {boxes.dailyCapacity}
+          </span>
+        </p>
+        <Link href="/mailboxes?connect=1">
+          <Plus size={15} /> Conectar caixa
+        </Link>
       </div>
     </div>
   );

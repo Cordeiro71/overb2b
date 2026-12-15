@@ -7,6 +7,8 @@ import { ArrowLeft, Eye, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { MailboxStatusBadge, MxBadge } from '@/components/ui';
 
+import { previewSpintax } from '@/lib/preview';
+
 interface StepDraft {
   stepOrder: number;
   delayDays: number;
@@ -22,26 +24,6 @@ interface MailboxOption {
   status: string;
   daily_limit: number;
   client_id: string | null;
-}
-
-function previewSpintaxClient(template: string): string {
-  const vars: Record<string, string> = {
-    first_name: 'Rodrigo',
-    nome: 'Rodrigo',
-    company: 'Fintech Alpha',
-    empresa: 'Fintech Alpha',
-    role: 'CTO',
-    cargo: 'CTO',
-  };
-  const withVars = template.replace(
-    /\{\{\s*([a-zA-Z0-9_]+)(?:\s*\|\s*([^}]+))?\s*\}\}/g,
-    (_m, k: string, fb?: string) => vars[k] || fb || '',
-  );
-  return withVars.replace(/(?<!\{)\{([^{}]+)\}(?!\})/g, (m, inner: string) => {
-    if (!inner.includes('|')) return m;
-    const parts = inner.split('|');
-    return parts[Math.floor(Math.random() * parts.length)] || '';
-  });
 }
 
 export default function NewCampaignPage() {
@@ -131,9 +113,7 @@ export default function NewCampaignPage() {
   }
 
   function toggleMailbox(id: string) {
-    setSelectedMailboxes((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
+    setSelectedMailboxes((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -181,46 +161,51 @@ export default function NewCampaignPage() {
       <div className="flex items-center gap-3">
         <Link
           href="/campaigns"
-          className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50"
+          aria-label="Voltar às campanhas"
+          className="border border-line bg-white p-2 text-copy hover:bg-canvas"
         >
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">Nova Campanha B2B</h1>
-          <p className="text-sm text-slate-500">
-            Configure cadência com Spintax, variáveis dinâmicas, jitter e roteamento MX automático.
+          <h1 className="page-title">Nova campanha</h1>
+          <p className="text-sm text-muted">
+            Escolha as caixas de envio e escreva a sequência de e-mails.
           </p>
         </div>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {error}
-        </div>
+        <div className="border border-line bg-negative px-4 py-3 text-sm text-danger">{error}</div>
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
         {/* Basic & Deliverability Rules */}
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
-          <h2 className="text-base font-semibold text-slate-900">1. Configuração & Entregabilidade</h2>
+        <div className="sheet space-y-4">
+          <h2 className="text-base font-semibold text-ink">01 / Configuração de envio</h2>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Nome da Campanha *</label>
+              <label htmlFor="nome-da-campanha" className="mb-1 block text-xs font-semibold text-copy">
+                Nome da campanha *
+              </label>
               <input
+                id="nome-da-campanha"
                 required
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Ex: Outbound Diretores Comerciais — SP"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Cliente *</label>
+              <label htmlFor="cliente" className="mb-1 block text-xs font-semibold text-copy">
+                Cliente *
+              </label>
               <select
+                id="cliente"
                 required
                 value={clientId}
                 onChange={(e) => setClientId(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               >
                 <option value="">Selecione...</option>
                 {clients.map((c) => (
@@ -232,49 +217,61 @@ export default function NewCampaignPage() {
             </div>
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-4">
+          <div className="grid gap-4 grid-cols-2 md:grid-cols-4">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Jitter Mín (min)</label>
+              <label htmlFor="intervalo-min-min" className="mb-1 block text-xs font-semibold text-copy">
+                Intervalo mín. (min)
+              </label>
               <input
+                id="intervalo-min-min"
                 type="number"
                 min={1}
                 value={minDelayMinutes}
                 onChange={(e) => setMinDelayMinutes(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Jitter Máx (min)</label>
+              <label htmlFor="intervalo-max-min" className="mb-1 block text-xs font-semibold text-copy">
+                Intervalo máx. (min)
+              </label>
               <input
+                id="intervalo-max-min"
                 type="number"
                 min={2}
                 value={maxDelayMinutes}
                 onChange={(e) => setMaxDelayMinutes(Number(e.target.value))}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Início Janela</label>
+              <label htmlFor="inicio-dos-envios" className="mb-1 block text-xs font-semibold text-copy">
+                Início dos envios
+              </label>
               <input
+                id="inicio-dos-envios"
                 type="time"
                 value={sendWindowStart}
                 onChange={(e) => setSendWindowStart(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Fim Janela</label>
+              <label htmlFor="fim-dos-envios" className="mb-1 block text-xs font-semibold text-copy">
+                Fim dos envios
+              </label>
               <input
+                id="fim-dos-envios"
                 type="time"
                 value={sendWindowEnd}
                 onChange={(e) => setSendWindowEnd(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
           <div className="grid gap-3 pt-1 sm:grid-cols-2">
-            <label className="flex items-start gap-2.5 rounded-lg border border-indigo-100 bg-indigo-50/50 p-3 text-xs">
+            <label className="flex items-start gap-2.5 border border-line bg-soft/50 p-3 text-xs">
               <input
                 type="checkbox"
                 checked={mxRoutingEnabled}
@@ -282,13 +279,13 @@ export default function NewCampaignPage() {
                 className="mt-0.5"
               />
               <div>
-                <span className="font-semibold text-indigo-900">MX Routing (ESP Matching)</span>
-                <p className="text-indigo-700/80">
+                <span className="font-semibold text-ink">MX Routing (ESP Matching)</span>
+                <p className="text-copy">
                   Envia leads Outlook por caixas Microsoft 365 e leads Gmail por caixas Google.
                 </p>
               </div>
             </label>
-            <label className="flex items-start gap-2.5 rounded-lg border border-emerald-100 bg-emerald-50/50 p-3 text-xs">
+            <label className="flex items-start gap-2.5 border border-line bg-soft/50 p-3 text-xs">
               <input
                 type="checkbox"
                 checked={plainTextOnly}
@@ -296,13 +293,13 @@ export default function NewCampaignPage() {
                 className="mt-0.5"
               />
               <div>
-                <span className="font-semibold text-emerald-900">Modo Plain-Text Puro (Recomendado)</span>
-                <p className="text-emerald-700/80">
+                <span className="font-semibold text-accent">Modo Plain-Text Puro (Recomendado)</span>
+                <p className="text-copy">
                   Sem pixel de abertura e sem HTML pesado — máxima entrada na aba Principal.
                 </p>
               </div>
             </label>
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+            <label className="flex items-center gap-2 text-xs font-medium text-copy">
               <input
                 type="checkbox"
                 checked={stopOnReply}
@@ -310,7 +307,7 @@ export default function NewCampaignPage() {
               />
               Parar sequência automaticamente quando o lead responder
             </label>
-            <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+            <label className="flex items-center gap-2 text-xs font-medium text-copy">
               <input
                 type="checkbox"
                 checked={stopOnDomainReply}
@@ -322,23 +319,24 @@ export default function NewCampaignPage() {
         </div>
 
         {/* Mailbox Pool Selection */}
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-3">
-          <h2 className="text-base font-semibold text-slate-900">
-            2. Pool de Caixas em Rotação ({selectedMailboxes.length} selecionadas)
+        <div className="sheet space-y-3">
+          <h2 className="text-base font-semibold text-ink">
+            02 / Caixas de envio ({selectedMailboxes.length} selecionadas)
           </h2>
           {mailboxes.length === 0 ? (
-            <p className="text-xs text-amber-700">
-              Você ainda não conectou nenhuma caixa postal. Conecte em Caixas & DNS.
+            <p className="text-xs text-warning">
+              Você ainda não conectou nenhuma caixa postal. Use a opção Conectar caixa em Caixas de
+              e-mail.
             </p>
           ) : (
             <div className="grid gap-2.5 sm:grid-cols-2">
               {mailboxes.map((m) => (
                 <label
                   key={m.id}
-                  className={`flex cursor-pointer items-center justify-between rounded-lg border p-3 text-xs transition ${
+                  className={`flex flex-wrap gap-2 cursor-pointer items-center justify-between border p-3 text-xs transition ${
                     selectedMailboxes.includes(m.id)
-                      ? 'border-indigo-500 bg-indigo-50/40'
-                      : 'border-slate-200 hover:bg-slate-50'
+                      ? 'border-accent bg-soft/40'
+                      : 'border-line hover:bg-canvas'
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
@@ -348,8 +346,8 @@ export default function NewCampaignPage() {
                       onChange={() => toggleMailbox(m.id)}
                     />
                     <div>
-                      <p className="font-semibold text-slate-900">{m.email}</p>
-                      <p className="text-[11px] text-slate-500">Limite: {m.daily_limit}/dia</p>
+                      <p className="font-semibold text-ink">{m.email}</p>
+                      <p className="text-[11px] text-muted">Limite: {m.daily_limit}/dia</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -363,56 +361,52 @@ export default function NewCampaignPage() {
         </div>
 
         {/* Multi-step Sequence Builder */}
-        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
-          <div className="flex items-center justify-between">
+        <div className="sheet space-y-4">
+          <div className="flex flex-wrap gap-4 items-center justify-between">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">3. Sequência de E-mails & Spintax</h2>
-              <p className="text-xs text-slate-500">
-                Use <code>{'{Opção A|Opção B}'}</code> para Spintax e{' '}
-                <code>{'{{first_name}}'}</code>, <code>{'{{company}}'}</code>, <code>{'{{role}}'}</code>.
+              <h2 className="text-base font-semibold text-ink">03 / Sequência de e-mails</h2>
+              <p className="text-xs text-muted">
+                Use <code>{'{Opção A|Opção B}'}</code> para Spintax e <code>{'{{first_name}}'}</code>,{' '}
+                <code>{'{{company}}'}</code>, <code>{'{{role}}'}</code>.
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setPreviewSeed((s) => s + 1)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="inline-flex items-center gap-1.5 border border-line px-3 py-1.5 text-xs font-semibold text-copy hover:bg-canvas"
               >
-                <Eye className="h-3.5 w-3.5" /> Sortear Preview Spintax
+                <Eye className="h-3.5 w-3.5" /> Variar prévia
               </button>
-              <button
-                type="button"
-                onClick={addStep}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                <Plus className="h-3.5 w-3.5" /> Adicionar Follow-up
+              <button type="button" onClick={addStep} className="btn secondary">
+                <Plus className="h-3.5 w-3.5" /> Adicionar etapa
               </button>
             </div>
           </div>
 
-          <div className="space-y-4" key={previewSeed}>
+          <div className="space-y-4">
             {steps.map((step, idx) => (
-              <div key={idx} className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+              <div key={idx} className="border border-line bg-canvas/50 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-3">
-                    <span className="rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-bold text-white">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="bg-ink px-2.5 py-1 text-xs font-bold text-white">
                       Passo {step.stepOrder}
                     </span>
                     {idx > 0 && (
-                      <label className="flex items-center gap-1.5 text-xs text-slate-700">
+                      <label className="flex items-center gap-1.5 text-xs text-copy">
                         Esperar
                         <input
                           type="number"
                           min={1}
                           value={step.delayDays}
                           onChange={(e) => updateStep(idx, { delayDays: Number(e.target.value) })}
-                          className="w-16 rounded border border-slate-300 bg-white px-2 py-1 text-center text-xs"
+                          className="w-16 border border-rule bg-white px-2 py-1 text-center text-xs"
                         />
                         dia(s)
                       </label>
                     )}
                     {idx > 0 && (
-                      <label className="flex items-center gap-1.5 text-xs text-slate-700">
+                      <label className="flex items-center gap-1.5 text-xs text-copy">
                         <input
                           type="checkbox"
                           checked={step.isReplyInThread}
@@ -425,8 +419,9 @@ export default function NewCampaignPage() {
                   {steps.length > 1 && (
                     <button
                       type="button"
+                      aria-label={`Excluir passo ${idx + 1}`}
                       onClick={() => removeStep(idx)}
-                      className="text-slate-400 hover:text-rose-600"
+                      className="text-muted hover:text-danger"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
@@ -435,29 +430,31 @@ export default function NewCampaignPage() {
 
                 <input
                   required
+                  aria-label={`Assunto do e-mail ${idx + 1}`}
                   value={step.subjectTemplate}
                   onChange={(e) => updateStep(idx, { subjectTemplate: e.target.value })}
                   placeholder="Assunto do e-mail..."
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium"
+                  className="w-full border border-rule bg-white px-3 py-2 text-sm font-medium"
                 />
 
                 <div className="grid gap-3 lg:grid-cols-2">
                   <textarea
                     required
                     rows={5}
+                    aria-label={`Corpo do e-mail ${idx + 1}`}
                     value={step.bodyTemplate}
                     onChange={(e) => updateStep(idx, { bodyTemplate: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 bg-white p-3 text-sm focus:border-indigo-500 focus:outline-none"
+                    className="w-full border border-rule bg-white p-3 text-sm focus:border-accent"
                   />
-                  <div className="rounded-lg border border-dashed border-slate-300 bg-white p-3 text-xs text-slate-600">
-                    <p className="mb-1.5 flex items-center gap-1 font-semibold text-indigo-700">
-                      <Sparkles className="h-3.5 w-3.5" /> Preview Renderizado (Plain-Text)
+                  <div className="border border-dashed border-rule bg-white p-3 text-xs text-copy">
+                    <p className="mb-1.5 flex items-center gap-1 font-semibold text-accent">
+                      <Sparkles className="h-3.5 w-3.5" /> Prévia do e-mail
                     </p>
-                    <p className="mb-2 font-semibold text-slate-900">
-                      Assunto: {previewSpintaxClient(step.subjectTemplate)}
+                    <p className="mb-2 font-semibold text-ink">
+                      Assunto: {previewSpintax(step.subjectTemplate, previewSeed)}
                     </p>
-                    <pre className="whitespace-pre-wrap font-sans leading-relaxed text-slate-700">
-                      {previewSpintaxClient(step.bodyTemplate)}
+                    <pre className="whitespace-pre-wrap font-sans leading-relaxed text-copy">
+                      {previewSpintax(step.bodyTemplate, previewSeed)}
                     </pre>
                   </div>
                 </div>
@@ -467,8 +464,8 @@ export default function NewCampaignPage() {
         </div>
 
         {/* Submit bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
-          <div className="flex flex-wrap gap-5 text-xs font-medium text-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-4 border border-line bg-white p-5">
+          <div className="flex flex-wrap gap-5 text-xs font-medium text-copy">
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
@@ -486,11 +483,7 @@ export default function NewCampaignPage() {
               Ativar campanha imediatamente
             </label>
           </div>
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-          >
+          <button type="submit" disabled={saving} className="btn disabled:opacity-60">
             <Send className="h-4 w-4" />
             {saving ? 'Criando...' : 'Criar Campanha'}
           </button>

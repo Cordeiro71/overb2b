@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Ban, CheckCircle2, Search, ShieldCheck, Upload } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
-import { Badge, Modal, MxBadge } from '@/components/ui';
+import { Badge, Metric, Modal, MxBadge } from '@/components/ui';
 
 interface LeadRow {
   id: string;
@@ -29,6 +29,18 @@ interface LeadsSummary {
   invalid_count: number;
 }
 
+const leadLabels: Record<string, string> = {
+  active: 'Ativo',
+  replied: 'Respondeu',
+  bounced: 'Devolvido',
+  unsubscribed: 'Descadastrado',
+  valid: 'Válido',
+  pending: 'Pendente',
+  invalid: 'Inválido',
+  risky: 'Com risco',
+  catch_all: 'Catch-all',
+};
+
 const SAMPLE_CSV = `email,first_name,last_name,company,role
 ana.silva@gmail.com,Ana,Silva,Studio Alfa,Diretora
 carlos.souza@outlook.com,Carlos,Souza,Industria Beta,Gerente TI`;
@@ -41,16 +53,28 @@ export default function LeadsPage() {
   const [search, setSearch] = useState('');
   const [mxFilter, setMxFilter] = useState('');
 
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('import') === '1') {
+      setImportOpen(true);
+      url.searchParams.delete('import');
+      window.history.replaceState(null, '', url);
+    }
+  }, []);
+
   const [importOpen, setImportOpen] = useState(false);
   const [suppOpen, setSuppOpen] = useState(false);
   const [csvText, setCsvText] = useState('');
   const [importClientId, setImportClientId] = useState('');
+  const [importError, setImportError] = useState('');
   const [importing, setImporting] = useState(false);
   const [validating, setValidating] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
 
   const [suppEmail, setSuppEmail] = useState('');
-  const [suppItems, setSuppItems] = useState<Array<{ id: string; email: string; reason: string; created_at: string }>>([]);
+  const [suppItems, setSuppItems] = useState<
+    Array<{ id: string; email: string; reason: string; created_at: string }>
+  >([]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -75,9 +99,10 @@ export default function LeadsPage() {
 
   async function handleImport(e: React.FormEvent) {
     e.preventDefault();
+    setImportError('');
     const targetClient = importClientId || selectedClientId || clients[0]?.id;
     if (!targetClient) {
-      setBanner('Crie um cliente antes de importar leads.');
+      setImportError('Crie um cliente antes de importar leads.');
       return;
     }
     setImporting(true);
@@ -99,7 +124,7 @@ export default function LeadsPage() {
         error?: string;
       };
       if (!res.ok) {
-        setBanner(data.error || 'Erro ao importar CSV');
+        setImportError(data.error || 'Erro ao importar CSV');
         return;
       }
       setImportOpen(false);
@@ -108,6 +133,8 @@ export default function LeadsPage() {
         `Importação concluída: ${data.imported} leads adicionados com MX detectado (${data.suppressed} bloqueados por opt-out, ${data.skipped} inválidos/duplicados ignorados).`,
       );
       await load();
+    } catch {
+      setImportError('Falha na importação. Verifique a conexão e tente novamente.');
     } finally {
       setImporting(false);
     }
@@ -168,32 +195,27 @@ export default function LeadsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Base de Leads & Classificação MX
-          </h1>
-          <p className="text-sm text-slate-500">
-            Armazenamento ilimitado no PostgreSQL com detecção gratuita de DNS MX para ESP Matching.
+          <h1 className="page-title">Leads</h1>
+          <p className="text-sm text-muted">
+            Consulte os contatos e valide os endereços antes de enviar.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            onClick={openSuppression}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-          >
-            <Ban className="h-4 w-4 text-rose-500" />
-            Lista de Supressão
+          <button onClick={openSuppression} className="btn secondary">
+            <Ban className="h-4 w-4 text-danger" />
+            Lista de supressão
           </button>
-          <button
-            disabled={validating}
-            onClick={handleValidatePending}
-            className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
-          >
+          <button disabled={validating} onClick={handleValidatePending} className="btn secondary">
             <ShieldCheck className="h-4 w-4" />
-            {validating ? 'Validando...' : 'Validar Pendentes'}
+            {validating ? 'Validando...' : 'Validar pendentes'}
           </button>
           <button
-            onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+            onClick={() => {
+              setImportError('');
+              setImportClientId(selectedClientId);
+              setImportOpen(true);
+            }}
+            className="btn"
           >
             <Upload className="h-4 w-4" />
             Importar CSV
@@ -202,52 +224,37 @@ export default function LeadsPage() {
       </div>
 
       {banner && (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm font-medium text-indigo-800">
-          {banner}
-        </div>
+        <div className="border border-rule bg-soft px-4 py-3 text-sm font-medium text-ink">{banner}</div>
       )}
 
       {/* Summary Chips */}
       {summary && (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs text-slate-500">Total de Leads</p>
-            <p className="mt-1 text-xl font-bold text-slate-900 tabular-nums">{summary.total}</p>
-          </div>
-          <div className="rounded-xl border border-blue-100 bg-blue-50/40 p-4">
-            <p className="text-xs text-blue-700">Google MX</p>
-            <p className="mt-1 text-xl font-bold text-blue-900 tabular-nums">{summary.google_count}</p>
-          </div>
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
-            <p className="text-xs text-indigo-700">Microsoft 365 MX</p>
-            <p className="mt-1 text-xl font-bold text-indigo-900 tabular-nums">{summary.microsoft_count}</p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs text-slate-500">Outros / BR SMTP</p>
-            <p className="mt-1 text-xl font-bold text-slate-800 tabular-nums">{summary.other_count}</p>
-          </div>
-          <div className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-4">
-            <p className="text-xs text-emerald-700">Válidos para Envio</p>
-            <p className="mt-1 text-xl font-bold text-emerald-900 tabular-nums">{summary.valid_count}</p>
-          </div>
+        <div className="metrics compact">
+          <Metric label="Total de leads" value={summary.total} />
+          <Metric label="Google MX" value={summary.google_count} />
+          <Metric label="Microsoft 365" value={summary.microsoft_count} />
+          <Metric label="Outros MX" value={summary.other_count} />
+          <Metric label="Válidos" value={summary.valid_count} tone="success" />
         </div>
       )}
 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[240px]">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted" />
           <input
+            aria-label="Buscar leads"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar por e-mail, nome ou empresa..."
-            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm focus:border-indigo-500 focus:outline-none"
+            className="w-full border border-line bg-white py-2 pl-9 pr-3 text-sm focus:border-accent"
           />
         </div>
         <select
+          aria-label="Filtrar por provedor MX"
           value={mxFilter}
           onChange={(e) => setMxFilter(e.target.value)}
-          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700"
+          className="border border-line bg-white px-3 py-2 text-sm text-copy"
         >
           <option value="">Todos os MX</option>
           <option value="google">Apenas Google MX</option>
@@ -257,55 +264,57 @@ export default function LeadsPage() {
       </div>
 
       {/* Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+      <div className="data-table">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase text-slate-500">
+            <thead className="border-b border-line bg-canvas text-xs font-semibold uppercase text-muted">
               <tr>
                 <th className="px-5 py-3">Lead</th>
-                <th className="px-4 py-3">Empresa & Cargo</th>
+                <th className="px-4 py-3">Empresa e cargo</th>
                 <th className="px-4 py-3">Cliente</th>
-                <th className="px-4 py-3">MX Detectado</th>
+                <th className="px-4 py-3">Provedor MX</th>
                 <th className="px-4 py-3">Validação</th>
                 <th className="px-4 py-3">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={6} className="px-5 py-10 text-center text-muted">
                     Carregando leads...
                   </td>
                 </tr>
               ) : leads.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-slate-400">
+                  <td colSpan={6} className="px-5 py-10 text-center text-muted">
                     Nenhum lead encontrado. Importe um CSV para começar.
                   </td>
                 </tr>
               ) : (
                 leads.map((l) => (
-                  <tr key={l.id} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-3.5">
-                      <p className="font-semibold text-slate-900">
+                  <tr key={l.id} className="hover:bg-canvas/70">
+                    <td data-label="Lead" className="px-5 py-3.5">
+                      <p className="font-semibold text-ink">
                         {[l.first_name, l.last_name].filter(Boolean).join(' ') || l.email}
                       </p>
-                      <p className="text-xs text-slate-500">{l.email}</p>
+                      <p className="text-xs text-muted">{l.email}</p>
                     </td>
-                    <td className="px-4 py-3.5">
-                      <p className="font-medium text-slate-800">{l.company || '—'}</p>
-                      <p className="text-xs text-slate-500">{l.role_title || ''}</p>
+                    <td data-label="Empresa e cargo" className="px-4 py-3.5">
+                      <p className="font-medium text-ink">{l.company || '—'}</p>
+                      <p className="text-xs text-muted">{l.role_title || ''}</p>
                     </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">{l.client_name}</td>
-                    <td className="px-4 py-3.5">
+                    <td data-label="Cliente" className="px-4 py-3.5 text-xs text-copy">
+                      {l.client_name}
+                    </td>
+                    <td data-label="Provedor MX" className="px-4 py-3.5">
                       <MxBadge provider={l.mx_provider} />
                       {l.mx_host && (
-                        <p className="mt-0.5 max-w-[180px] truncate text-[10px] text-slate-400">
+                        <p className="mt-0.5 max-w-[180px] truncate text-[11px] text-muted">
                           {l.mx_host}
                         </p>
                       )}
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td data-label="Validação" className="px-4 py-3.5">
                       <Badge
                         variant={
                           l.validation_status === 'valid'
@@ -315,10 +324,10 @@ export default function LeadsPage() {
                               : 'warning'
                         }
                       >
-                        {l.validation_status}
+                        {leadLabels[l.validation_status] || l.validation_status}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td data-label="Status" className="px-4 py-3.5">
                       <Badge
                         variant={
                           l.status === 'replied'
@@ -328,7 +337,7 @@ export default function LeadsPage() {
                               : 'neutral'
                         }
                       >
-                        {l.status}
+                        {leadLabels[l.status] || l.status}
                       </Badge>
                     </td>
                   </tr>
@@ -343,18 +352,21 @@ export default function LeadsPage() {
       <Modal
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        title="Importar Leads (CSV) + MX Routing Automático"
+        title="Importar leads"
         subtitle="Aceita vírgula ou ponto-e-vírgula (Excel BR). Detectamos o provedor MX automaticamente."
         maxWidth="max-w-2xl"
       >
         <form onSubmit={handleImport} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Cliente de Destino *</label>
+            <label htmlFor="cliente-de-destino" className="mb-1 block text-xs font-semibold text-copy">
+              Cliente de destino *
+            </label>
             <select
+              id="cliente-de-destino"
               required
               value={importClientId || selectedClientId || clients[0]?.id || ''}
               onChange={(e) => setImportClientId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="w-full border border-rule px-3 py-2 text-sm"
             >
               {clients.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -365,47 +377,48 @@ export default function LeadsPage() {
           </div>
 
           <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-700">Arquivo .CSV ou Cole Abaixo</label>
+            <label htmlFor="csv-file" className="text-xs font-semibold text-copy">
+              Arquivo CSV
+            </label>
             <button
               type="button"
               onClick={() => setCsvText(SAMPLE_CSV)}
-              className="text-xs font-semibold text-indigo-600 hover:underline"
+              className="text-xs font-semibold text-accent hover:underline"
             >
               Preencher exemplo
             </button>
           </div>
 
           <input
+            id="csv-file"
             type="file"
             accept=".csv,text/csv"
             onChange={handleFileUpload}
-            className="block w-full text-xs text-slate-500 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
+            className="block w-full text-xs text-muted file:mr-3 file:border-0 file:bg-soft file:px-3 file:py-2 file:text-xs file:font-semibold file:text-accent hover:file:bg-line"
           />
 
           <textarea
             required
             rows={7}
+            aria-label="Conteúdo do CSV"
             value={csvText}
             onChange={(e) => setCsvText(e.target.value)}
             placeholder="email,first_name,last_name,company,role"
-            className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+            className="w-full border border-rule p-3 font-mono text-xs focus:border-accent"
           />
 
+          {importError && (
+            <p role="alert" className="text-sm text-danger">
+              {importError}
+            </p>
+          )}
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setImportOpen(false)}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-600"
-            >
+            <button type="button" onClick={() => setImportOpen(false)} className="btn secondary">
               Cancelar
             </button>
-            <button
-              type="submit"
-              disabled={importing}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-            >
+            <button type="submit" disabled={importing} className="btn disabled:opacity-60">
               <CheckCircle2 className="h-4 w-4" />
-              {importing ? 'Classificando MX e importando...' : 'Importar & Detectar MX'}
+              {importing ? 'Classificando MX e importando...' : 'Importar leads'}
             </button>
           </div>
         </form>
@@ -415,32 +428,33 @@ export default function LeadsPage() {
       <Modal
         open={suppOpen}
         onClose={() => setSuppOpen(false)}
-        title="Lista Global de Supressão (Opt-Out & Hard Bounces)"
+        title="Lista de supressão"
         subtitle="Nenhum e-mail listado aqui volta a receber disparos em nenhuma campanha."
       >
         <form onSubmit={addSuppression} className="mb-4 flex gap-2">
           <input
             type="email"
             required
+            aria-label="E-mail a bloquear"
             value={suppEmail}
             onChange={(e) => setSuppEmail(e.target.value)}
             placeholder="bloquear@empresa.com.br"
-            className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="flex-1 border border-rule px-3 py-2 text-sm"
           />
           <button
             type="submit"
-            className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-700"
+            className="bg-danger px-4 py-2 text-sm font-semibold text-white hover:bg-action"
           >
             Bloquear
           </button>
         </form>
-        <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+        <div className="max-h-72 divide-y divide-line overflow-y-auto border border-line">
           {suppItems.length === 0 ? (
-            <p className="p-6 text-center text-xs text-slate-400">Lista de supressão vazia.</p>
+            <p className="p-6 text-center text-xs text-muted">Lista de supressão vazia.</p>
           ) : (
             suppItems.map((item) => (
               <div key={item.id} className="flex items-center justify-between px-4 py-2.5 text-xs">
-                <span className="font-medium text-slate-800">{item.email}</span>
+                <span className="font-medium text-ink">{item.email}</span>
                 <Badge variant="danger">{item.reason}</Badge>
               </div>
             ))

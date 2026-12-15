@@ -71,10 +71,10 @@ export function RunsTab({
             <button
               key={f.id}
               onClick={() => setFilter(f.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${
+              className={`px-3 py-1.5 text-xs font-semibold ${
                 filter === f.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  ? 'bg-ink text-white'
+                  : 'border border-line bg-white text-copy hover:bg-canvas'
               }`}
             >
               {f.label}
@@ -83,16 +83,16 @@ export function RunsTab({
         </div>
         <button
           onClick={load}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          className="inline-flex items-center gap-1.5 border border-line bg-white px-3 py-1.5 text-xs font-semibold text-copy hover:bg-canvas"
         >
           <RefreshCw className="h-3.5 w-3.5" /> Atualizar
         </button>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+      <div className="data-table">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold uppercase text-slate-500">
+            <thead className="border-b border-line bg-canvas text-xs font-semibold uppercase text-muted">
               <tr>
                 <th className="px-5 py-3">Lead & Empresa</th>
                 <th className="px-4 py-3">MX / Caixa</th>
@@ -102,39 +102,40 @@ export function RunsTab({
                 <th className="px-5 py-3 text-right">Ação</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-8 text-center text-slate-400">
+                  <td colSpan={6} className="px-5 py-8 text-center text-muted">
                     Carregando execuções...
                   </td>
                 </tr>
               ) : runs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-slate-400">
-                    Nenhum lead neste filtro. Clique em <strong>Inscrever Leads</strong> no topo para iniciar.
+                  <td colSpan={6} className="px-5 py-10 text-center text-muted">
+                    Nenhum lead neste filtro. Clique em <strong>Inscrever Leads</strong> no topo para
+                    iniciar.
                   </td>
                 </tr>
               ) : (
                 runs.map((r) => {
                   const isOpen = r.status === 'active' || r.status === 'waiting';
                   return (
-                    <tr key={r.id} className="hover:bg-slate-50/70">
-                      <td className="px-5 py-3">
-                        <p className="font-semibold text-slate-900">
+                    <tr key={r.id} className="hover:bg-canvas/70">
+                      <td data-label="Lead & Empresa" className="px-5 py-3">
+                        <p className="font-semibold text-ink">
                           {[r.first_name, r.last_name].filter(Boolean).join(' ') || r.email}
                         </p>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-muted">
                           {r.email} {r.company ? `• ${r.company}` : ''}
                         </p>
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="MX / Caixa" className="px-4 py-3">
                         <MxBadge provider={r.mx_provider} />
                         {r.mailbox_email && (
-                          <p className="mt-0.5 text-[11px] text-slate-500">{r.mailbox_email}</p>
+                          <p className="mt-0.5 text-[11px] text-muted">{r.mailbox_email}</p>
                         )}
                       </td>
-                      <td className="px-4 py-3">
+                      <td data-label="Status" className="px-4 py-3">
                         <Badge
                           variant={
                             r.outcome === 'goal' || r.outcome === 'replied'
@@ -163,31 +164,31 @@ export function RunsTab({
                                     : r.outcome}
                         </Badge>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-700">
+                      <td data-label="Bloco Atual / Resultado" className="px-4 py-3 text-xs text-copy">
                         {isOpen && r.current_node_id ? (
                           <div>
                             <p className="font-semibold">{nodeName(r.current_node_id)}</p>
                             {r.wait_until && (
-                              <p className="text-[11px] text-slate-400">
+                              <p className="text-[11px] text-muted">
                                 Próximo passo: {new Date(r.wait_until).toLocaleString('pt-BR')}
                               </p>
                             )}
                           </div>
                         ) : (
-                          <span className="text-slate-500">{r.exit_reason || 'Finalizado'}</span>
+                          <span className="text-muted">{r.exit_reason || 'Finalizado'}</span>
                         )}
                         {r.last_error && (
-                          <p className="mt-0.5 text-[11px] text-rose-600">{r.last_error}</p>
+                          <p className="mt-0.5 text-[11px] text-danger">{r.last_error}</p>
                         )}
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-500">
+                      <td data-label="Entrou em" className="px-4 py-3 text-xs text-muted">
                         {new Date(r.entered_at).toLocaleString('pt-BR')}
                       </td>
-                      <td className="px-5 py-3 text-right">
+                      <td data-label="Ação" className="px-5 py-3 text-right">
                         {isOpen && (
                           <button
                             onClick={() => cancelRun(r.id)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                            className="inline-flex items-center gap-1 border border-line bg-negative px-2.5 py-1 text-xs font-medium text-danger hover:bg-negative"
                           >
                             <XCircle className="h-3.5 w-3.5" /> Parar
                           </button>

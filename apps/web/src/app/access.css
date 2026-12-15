@@ -1,0 +1,177 @@
+.access {
+  min-height: 100dvh;
+  display: grid;
+  grid-template-columns: 52% 1fr;
+  background: var(--canvas);
+}
+.access aside {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #0a0a0a;
+  color: white;
+  padding: clamp(32px, 4vw, 72px) 0 36px;
+}
+.access aside > :not(.trace) {
+  margin-inline: clamp(36px, 5vw, 96px);
+}
+.access .brand {
+  font-size: 25px;
+}
+.access .brand img {
+  filter: invert(1);
+  background: #000;
+  width: 40px;
+}
+.access-intro {
+  padding-top: clamp(60px, 10vh, 140px);
+}
+.access-intro .eyebrow {
+  color: #b9b9b9;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.access-intro .eyebrow:before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  background: #45d88d;
+}
+.access-intro p:nth-child(2) {
+  margin-block: 20px;
+  font-weight: 650;
+  font-size: clamp(3rem, 5.35vw, 6.6rem);
+  line-height: 0.99;
+  letter-spacing: -0.058em;
+}
+.access-intro p:last-child {
+  max-width: 43ch;
+  line-height: 1.6;
+  color: #bdbdbd;
+  font-size: 1.05rem;
+}
+.trace {
+  width: 100%;
+  height: clamp(210px, 36vh, 32vw);
+  margin: 12px 0 28px;
+}
+.signal-line {
+  stroke-dasharray: 1;
+  animation: draw 1100ms var(--ease);
+}
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+.access footer {
+  border-top: 1px solid #333;
+  padding-top: 24px;
+  font: 500 12px var(--font-mono);
+  color: #aaa;
+}
+.access section {
+  display: grid;
+  place-items: center;
+  padding: 48px;
+}
+.access-form {
+  width: 100%;
+  max-width: 400px;
+}
+.access-form h1 {
+  font-size: 2.45rem;
+  line-height: 1.1;
+  font-weight: 680;
+  letter-spacing: -0.055em;
+}
+.access-form h1 + p {
+  color: var(--muted);
+  margin: 12px 0 36px;
+}
+.access-form a:not(.oid-btn) {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: var(--ink);
+}
+.access-form a:hover {
+  color: var(--accent);
+}
+body .oid-btn:not(#oid-x) {
+  border-radius: 0 !important;
+  font-family: var(--font-sans) !important;
+  background: #111 !important;
+}
+body .oid-btn:not(#oid-x):hover {
+  background: #303030 !important;
+}
+.access-field {
+  position: relative;
+  margin-bottom: 22px;
+}
+.access-field label {
+  font-size: 14px;
+  font-weight: 570;
+}
+.access-field input {
+  width: 100%;
+  display: block;
+  background: transparent;
+  border-bottom: 1px solid #aaa;
+  padding: 10px 40px 10px 0;
+  font-size: 16px;
+}
+.access-field input:focus {
+  outline: none;
+  border-bottom: 2px solid var(--accent);
+  padding-bottom: 9px;
+}
+.access-field button {
+  position: absolute;
+  right: 0;
+  bottom: 6px;
+}
+.access-form .btn {
+  min-height: 50px;
+  width: 100%;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 15px;
+}
+@media (max-width: 900px) {
+  .access {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .access aside {
+    padding: 0;
+    height: 100px;
+    flex-direction: row;
+    align-items: center;
+  }
+  .access aside .brand {
+    font-size: 20px;
+    margin: 0 0 0 22px;
+  }
+  .access .brand img {
+    width: 32px;
+  }
+  .access-intro,
+  .access footer {
+    display: none;
+  }
+  .trace {
+    width: 46%;
+    height: 90%;
+    margin: 0;
+  }
+  .access section {
+    padding: 48px 24px;
+    align-items: start;
+  }
+  .access-form h1 {
+    font-size: 2rem;
+  }
+}

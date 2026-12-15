@@ -1,15 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
-import {
-  Archive,
-  Ban,
-  Inbox,
-  RefreshCw,
-  Send,
-  Sparkles,
-  Wand2,
-} from 'lucide-react';
+import { Archive, ArrowLeft, Ban, Inbox, RefreshCw, Send, Sparkles, Wand2 } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { AiCategoryBadge } from '@/components/ui';
 
@@ -47,9 +39,9 @@ interface MessageRow {
 const FILTER_TABS = [
   { id: 'all', label: 'Todas' },
   { id: 'interested', label: 'Interessados' },
-  { id: 'info_requested', label: 'Pediu Info' },
+  { id: 'info_requested', label: 'Pediram informações' },
   { id: 'ooo', label: 'Ausente' },
-  { id: 'not_interested', label: 'Sem Interesse' },
+  { id: 'not_interested', label: 'Sem interesse' },
   { id: 'unsubscribe', label: 'Opt-out' },
 ];
 
@@ -58,6 +50,156 @@ export default function UniboxPage() {
   const [category, setCategory] = useState('all');
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [showDetail, setShowDetail] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const request = React.useRef<AbortController | null>(null);
+
+  const loadThreads = useCallback(
+    async (reset = false) => {
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      const qs = new URLSearchParams();
+      if (selectedClientId) qs.set('clientId', selectedClientId);
+      if (category !== 'all') qs.set('category', category);
+      if (reset) {
+        setLoading(true);
+        setShowDetail(false);
+        setActiveId(null);
+      }
+      setFailed(false);
+      try {
+        const response = await fetch(`/api/unibox?${qs}`, { signal: controller.signal });
+        if (!response.ok) throw new Error();
+        const { threads: list } = (await response.json()) as { threads: ThreadSummary[] };
+        if (controller.signal.aborted) return;
+        setThreads(list);
+        const url = new URL(window.location.href);
+        const target = url.searchParams.get('threadId');
+        if (target) {
+          url.searchParams.delete('threadId');
+          window.history.replaceState(null, '', url);
+        }
+        const linked = list.find((t) => t.id === target);
+        if (linked) setShowDetail(true);
+        setActiveId((id) => linked?.id ?? list.find((t) => t.id === id)?.id ?? list[0]?.id ?? null);
+        if (!list.length) setShowDetail(false);
+      } catch {
+        if (!controller.signal.aborted) setFailed(true);
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    },
+    [selectedClientId, category],
+  );
+
+  useEffect(() => {
+    loadThreads(true);
+    return () => request.current?.abort();
+  }, [loadThreads]);
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="page-title">Unibox</h1>
+          <p className="text-sm text-muted">
+            Consulte as respostas classificadas por IA e converse com seus leads.
+          </p>
+        </div>
+        <div className="filters">
+          {FILTER_TABS.map((tab) => (
+            <button key={tab.id} aria-pressed={category === tab.id} onClick={() => setCategory(tab.id)}>
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="inbox">
+        {/* Thread List */}
+        <div className={`thread-list divide-y divide-line ${showDetail ? 'hidden lg:block' : ''}`}>
+          {loading ? (
+            <p className="p-6 text-muted text-sm" role="status">
+              Carregando conversas…
+            </p>
+          ) : failed ? (
+            <button className="p-6 text-danger text-sm" onClick={() => loadThreads()}>
+              Falha ao carregar. Tentar novamente
+            </button>
+          ) : threads.length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center p-8 text-center text-muted">
+              <Inbox className="h-9 w-9 text-muted" />
+              <p className="mt-2 text-sm font-medium text-copy">Nenhuma conversa neste filtro</p>
+            </div>
+          ) : (
+            threads.map((t) => (
+              <button
+                key={t.id}
+                aria-current={activeId === t.id}
+                onClick={() => {
+                  setActiveId(t.id);
+                  setShowDetail(true);
+                }}
+                className={`w-full p-4 text-left transition ${
+                  activeId === t.id ? 'bg-soft border-l-2 border-l-accent' : 'hover:bg-canvas'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-sm font-semibold text-ink">
+                    {t.contact_name || t.contact_email}
+                  </span>
+                  <AiCategoryBadge category={t.ai_category} />
+                </div>
+                <p className="mt-0.5 truncate text-xs font-medium text-copy">{t.subject}</p>
+                <p className="mt-1 line-clamp-2 text-xs text-muted">{t.ai_summary || t.last_snippet}</p>
+                <div className="mt-2 flex items-center justify-between text-[11px] text-muted">
+                  <span>{t.client_name || t.mailbox_email}</span>
+                  <span>{new Date(t.last_message_at).toLocaleDateString('pt-BR')}</span>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+
+        <div className={`conversation ${showDetail ? 'flex' : 'hidden lg:flex'}`}>
+          <button
+            className="lg:hidden px-4 py-3 text-sm font-medium border-b border-line flex gap-2 items-center"
+            onClick={() => setShowDetail(false)}
+          >
+            <ArrowLeft size={16} /> Conversas
+          </button>
+          {activeId ? (
+            <Conversation
+              key={activeId}
+              activeId={activeId}
+              loadThreads={loadThreads}
+              close={() => {
+                setActiveId(null);
+                setShowDetail(false);
+              }}
+            />
+          ) : (
+            <p className="m-auto text-sm text-muted">
+              {loading ? 'Carregando…' : 'Selecione uma conversa para responder.'}
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Conversation({
+  activeId,
+  loadThreads,
+  close,
+}: {
+  activeId: string;
+  loadThreads: () => Promise<void>;
+  close: () => void;
+}) {
   const [detail, setDetail] = useState<ThreadDetail | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [replyText, setReplyText] = useState('');
@@ -66,33 +208,22 @@ export default function UniboxPage() {
   const [classifying, setClassifying] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const loadThreads = useCallback(async () => {
-    const qs = new URLSearchParams();
-    if (selectedClientId) qs.set('clientId', selectedClientId);
-    if (category !== 'all') qs.set('category', category);
-    const res = await fetch(`/api/unibox?${qs.toString()}`);
-    const data = (await res.json()) as { threads: ThreadSummary[] };
-    const list = data.threads || [];
-    setThreads(list);
-    if (!activeId && list[0]) {
-      setActiveId(list[0].id);
-    }
-  }, [selectedClientId, category, activeId]);
-
   useEffect(() => {
-    loadThreads();
-  }, [loadThreads]);
-
-  useEffect(() => {
-    if (!activeId) return;
-    fetch(`/api/unibox/${activeId}`)
-      .then((r) => r.json())
+    const controller = new AbortController();
+    fetch(`/api/unibox/${activeId}`, { signal: controller.signal })
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
       .then((d: { thread: ThreadDetail; messages: MessageRow[] }) => {
-        setDetail(d.thread || null);
-        setMessages(d.messages || []);
-        setReplyText(d.thread?.ai_suggested_reply || '');
-        setNotice(null);
+        setDetail(d.thread);
+        setMessages(d.messages);
+        setReplyText(d.thread.ai_suggested_reply || '');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNotice('Não foi possível abrir esta conversa.');
       });
+    return () => controller.abort();
   }, [activeId]);
 
   async function handleSendReply(e: React.FormEvent) {
@@ -116,11 +247,11 @@ export default function UniboxPage() {
       }
       setReplyText('');
       setNotice(
-        data.simulated
-          ? 'Resposta salva em Modo Simulação (DRY_RUN_MODE=true).'
-          : 'Resposta enviada na mesma thread preservando headers RFC!',
+        data.simulated ? 'Simulação concluída. Nenhum e-mail foi enviado.' : 'Resposta enviada.',
       );
       await loadThreads();
+    } catch {
+      setNotice('Falha de conexão. Tente novamente.');
     } finally {
       setSending(false);
     }
@@ -156,6 +287,8 @@ export default function UniboxPage() {
               : 'Rascunho gerado em modo heurístico (ative o Cofre de IA no OverRoi ID para respostas geradas por LLM).',
         );
       }
+    } catch {
+      setNotice('Falha de conexão. Tente novamente.');
     } finally {
       setDrafting(false);
     }
@@ -175,6 +308,8 @@ export default function UniboxPage() {
         const fresh = await fetch(`/api/unibox/${activeId}`).then((r) => r.json());
         setDetail(fresh.thread);
       }
+    } catch {
+      setNotice('Falha de conexão. Tente novamente.');
     } finally {
       setClassifying(false);
     }
@@ -193,8 +328,7 @@ export default function UniboxPage() {
       body: JSON.stringify({ aiCategory: 'unsubscribe', status: 'archived' }),
     });
     setNotice(`${detail.contact_email} adicionado à lista de supressão e arquivado.`);
-    setActiveId(null);
-    setDetail(null);
+    close();
     await loadThreads();
   }
 
@@ -205,197 +339,127 @@ export default function UniboxPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'archived' }),
     });
-    setActiveId(null);
-    setDetail(null);
+    close();
     await loadThreads();
   }
 
+  if (!detail)
+    return (
+      <p className="m-auto p-6 text-sm text-muted" role="status">
+        {notice || 'Abrindo conversa…'}
+      </p>
+    );
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <>
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-            Unibox Centralizada com Triagem IA
-          </h1>
-          <p className="text-sm text-slate-500">
-            Responda leads de todos os clientes e caixas em um só lugar, com classificação automática Gemini.
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-bold text-ink">
+              {detail.contact_name || detail.contact_email}
+            </h2>
+            <AiCategoryBadge category={detail.ai_category} />
+          </div>
+          <p className="mt-0.5 text-xs text-muted">
+            {detail.contact_email}
+            {detail.lead_company ? ` • ${detail.lead_company}` : ''}
+            {detail.lead_role ? ` (${detail.lead_role})` : ''} • via{' '}
+            <span className="font-medium text-copy">{detail.mailbox_email}</span>
           </p>
         </div>
-        <div className="flex flex-wrap gap-1.5">
-          {FILTER_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setCategory(tab.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                category === tab.id
-                  ? 'bg-indigo-600 text-white'
-                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            disabled={classifying}
+            onClick={handleReclassify}
+            className="inline-flex items-center gap-1 border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-canvas"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${classifying ? 'animate-spin' : ''}`} />
+            Reclassificar
+          </button>
+          <button
+            onClick={handleOptOut}
+            className="inline-flex items-center gap-1 border border-line bg-negative px-2.5 py-1.5 text-xs font-medium text-danger hover:bg-negative"
+          >
+            <Ban className="h-3.5 w-3.5" /> Opt-out
+          </button>
+          <button
+            onClick={handleArchive}
+            className="inline-flex items-center gap-1 border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-canvas"
+          >
+            <Archive className="h-3.5 w-3.5" /> Arquivar
+          </button>
+        </div>
+      </div>
+
+      {/* AI Summary Banner */}
+      {detail.ai_summary && (
+        <div className="flex items-center gap-2 border-b border-line bg-soft/50 px-6 py-2.5 text-xs text-ink">
+          <Sparkles className="h-4 w-4 shrink-0 text-accent" />
+          <span>
+            <strong>Resumo IA:</strong> {detail.ai_summary}
+          </span>
+        </div>
+      )}
+
+      {/* Message Timeline */}
+      <div className="flex-1 space-y-4 overflow-y-auto bg-canvas p-4 max-h-[380px]">
+        {messages.map((m) => (
+          <div
+            key={m.id}
+            className={`sm:max-w-[90%] p-4 text-sm ${
+              m.direction === 'outbound'
+                ? 'ml-auto bg-soft border-l-2 border-ink'
+                : 'mr-auto border border-line bg-white text-ink'
+            }`}
+          >
+            <div
+              className={`mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] ${
+                m.direction === 'outbound' ? 'text-copy' : 'text-muted'
               }`}
             >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+              <span className="font-medium">{m.from_email}</span>
+              <span>{new Date(m.sent_at).toLocaleString('pt-BR')}</span>
+            </div>
+            <pre className="whitespace-pre-wrap font-sans leading-relaxed">{m.body_text}</pre>
+          </div>
+        ))}
       </div>
 
-      <div className="grid min-h-[640px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs lg:grid-cols-12">
-        {/* Thread List */}
-        <div className="border-r border-slate-200 lg:col-span-4 overflow-y-auto max-h-[720px] divide-y divide-slate-100">
-          {threads.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center p-8 text-center text-slate-400">
-              <Inbox className="h-9 w-9 text-slate-300" />
-              <p className="mt-2 text-sm font-medium text-slate-600">Nenhuma conversa neste filtro</p>
-            </div>
-          ) : (
-            threads.map((t) => (
-              <button
-                key={t.id}
-                onClick={() => setActiveId(t.id)}
-                className={`w-full p-4 text-left transition ${
-                  activeId === t.id ? 'bg-indigo-50/70' : 'hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-sm font-semibold text-slate-900">
-                    {t.contact_name || t.contact_email}
-                  </span>
-                  <AiCategoryBadge category={t.ai_category} />
-                </div>
-                <p className="mt-0.5 truncate text-xs font-medium text-slate-700">{t.subject}</p>
-                <p className="mt-1 line-clamp-2 text-xs text-slate-500">
-                  {t.ai_summary || t.last_snippet}
-                </p>
-                <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
-                  <span>{t.client_name || t.mailbox_email}</span>
-                  <span>{new Date(t.last_message_at).toLocaleDateString('pt-BR')}</span>
-                </div>
-              </button>
-            ))
-          )}
+      {/* Reply Composer */}
+      <form onSubmit={handleSendReply} className="border-t border-line bg-white p-4 space-y-3">
+        {notice && (
+          <div role="status" className="bg-soft px-3 py-2 text-xs font-medium text-copy">
+            {notice}
+          </div>
+        )}
+        <textarea
+          rows={3}
+          aria-label="Resposta"
+          value={replyText}
+          onChange={(e) => setReplyText(e.target.value)}
+          placeholder="Escreva sua resposta…"
+          className="w-full border border-rule p-3 text-sm focus:border-accent"
+        />
+        <div className="flex flex-wrap gap-3 items-center justify-between">
+          <button
+            type="button"
+            disabled={drafting}
+            onClick={handleGenerateDraft}
+            className="inline-flex items-center gap-1.5 border border-rule bg-soft px-3 py-2 text-xs font-semibold text-accent hover:bg-line disabled:opacity-60"
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            {drafting ? 'Gerando rascunho...' : 'Rascunho com IA'}
+          </button>
+          <button
+            type="submit"
+            disabled={sending || !replyText.trim()}
+            className="btn disabled:opacity-60"
+          >
+            <Send className="h-4 w-4" />
+            {sending ? 'Enviando...' : 'Enviar resposta'}
+          </button>
         </div>
-
-        {/* Active Thread Detail */}
-        <div className="flex flex-col lg:col-span-8">
-          {!detail ? (
-            <div className="flex flex-1 items-center justify-center text-sm text-slate-400">
-              Selecione uma conversa à esquerda para visualizar e responder.
-            </div>
-          ) : (
-            <>
-              {/* Header */}
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-6 py-4">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-base font-bold text-slate-900">
-                      {detail.contact_name || detail.contact_email}
-                    </h2>
-                    <AiCategoryBadge category={detail.ai_category} />
-                  </div>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {detail.contact_email}
-                    {detail.lead_company ? ` • ${detail.lead_company}` : ''}
-                    {detail.lead_role ? ` (${detail.lead_role})` : ''} • via{' '}
-                    <span className="font-medium text-slate-700">{detail.mailbox_email}</span>
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    disabled={classifying}
-                    onClick={handleReclassify}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${classifying ? 'animate-spin' : ''}`} />
-                    IA
-                  </button>
-                  <button
-                    onClick={handleOptOut}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100"
-                  >
-                    <Ban className="h-3.5 w-3.5" /> Opt-out
-                  </button>
-                  <button
-                    onClick={handleArchive}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50"
-                  >
-                    <Archive className="h-3.5 w-3.5" /> Arquivar
-                  </button>
-                </div>
-              </div>
-
-              {/* AI Summary Banner */}
-              {detail.ai_summary && (
-                <div className="flex items-center gap-2 border-b border-indigo-100 bg-indigo-50/50 px-6 py-2.5 text-xs text-indigo-900">
-                  <Sparkles className="h-4 w-4 shrink-0 text-indigo-600" />
-                  <span>
-                    <strong>Resumo IA:</strong> {detail.ai_summary}
-                  </span>
-                </div>
-              )}
-
-              {/* Message Timeline */}
-              <div className="flex-1 space-y-4 overflow-y-auto bg-slate-50/60 p-6 max-h-[380px]">
-                {messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`max-w-[85%] rounded-2xl p-4 text-sm shadow-xs ${
-                      m.direction === 'outbound'
-                        ? 'ml-auto bg-indigo-600 text-white'
-                        : 'mr-auto border border-slate-200 bg-white text-slate-800'
-                    }`}
-                  >
-                    <div
-                      className={`mb-1.5 flex items-center justify-between gap-4 text-[11px] ${
-                        m.direction === 'outbound' ? 'text-indigo-100' : 'text-slate-400'
-                      }`}
-                    >
-                      <span className="font-medium">{m.from_email}</span>
-                      <span>{new Date(m.sent_at).toLocaleString('pt-BR')}</span>
-                    </div>
-                    <pre className="whitespace-pre-wrap font-sans leading-relaxed">
-                      {m.body_text}
-                    </pre>
-                  </div>
-                ))}
-              </div>
-
-              {/* Reply Composer */}
-              <form onSubmit={handleSendReply} className="border-t border-slate-200 bg-white p-4 space-y-3">
-                {notice && (
-                  <div className="rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">
-                    {notice}
-                  </div>
-                )}
-                <textarea
-                  rows={4}
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Escreva sua resposta em texto puro (plain-text)..."
-                  className="w-full rounded-xl border border-slate-300 p-3 text-sm focus:border-indigo-500 focus:outline-none"
-                />
-                <div className="flex items-center justify-between">
-                  <button
-                    type="button"
-                    disabled={drafting}
-                    onClick={handleGenerateDraft}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-50"
-                  >
-                    <Wand2 className="h-3.5 w-3.5" />
-                    {drafting ? 'Gerando rascunho...' : 'Gerar Rascunho IA'}
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={sending || !replyText.trim()}
-                    className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
-                  >
-                    <Send className="h-4 w-4" />
-                    {sending ? 'Enviando...' : 'Enviar na Thread'}
-                  </button>
-                </div>
-              </form>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+      </form>
+    </>
   );
 }

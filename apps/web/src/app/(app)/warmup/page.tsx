@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Flame, Globe2, Layers, ShieldCheck } from 'lucide-react';
-import { Badge, KpiCard, MailboxStatusBadge } from '@/components/ui';
+import { ShieldCheck } from 'lucide-react';
+import { Badge, Metric, MailboxStatusBadge } from '@/components/ui';
 
 interface WarmupData {
   strategy: 'native_pool' | 'hybrid' | 'external_only';
@@ -76,95 +76,86 @@ export default function WarmupPage() {
   }
 
   if (!data) {
-    return <div className="h-48 animate-pulse rounded-xl bg-slate-200" />;
+    return <div className="h-48 animate-pulse bg-line" />;
   }
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          Central de Aquecimento (Warmup)
-        </h1>
-        <p className="text-sm text-slate-500">
-          Alterne entre Pool Nativo do OverB2B (cross-domain/cross-tenant) e modo Híbrido (Fase 1 com ponte externa).
-        </p>
+        <h1 className="page-title">Warmup</h1>
+        <p className="text-sm text-muted">Acompanhe o aquecimento e ajuste o volume de cada caixa.</p>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <KpiCard
-          label="Caixas no Pool Nativo"
+      <div className="metrics warmup">
+        <Metric
+          label="Caixas no pool"
           value={data.networkPool.totalMailboxes}
           sublabel={`${data.networkPool.seedMailboxes} contas semente dedicadas`}
-          icon={<Flame className="h-5 w-5" />}
-          tone="warning"
         />
-        <KpiCard
-          label="Domínios Distintos no Pool"
+        <Metric
+          label="Domínios distintos"
           value={data.networkPool.uniqueDomains}
-          sublabel="Pareamento obrigatório cross-domain"
-          icon={<Globe2 className="h-5 w-5" />}
+          sublabel="Contas de domínios diferentes"
         />
-        <KpiCard
-          label="Estratégia Ativa"
+        <Metric
+          label="Estratégia ativa"
           value={
             data.strategy === 'hybrid'
-              ? 'Híbrida (Recomendada)'
+              ? 'Híbrida'
               : data.strategy === 'native_pool'
                 ? 'Pool Nativo 100%'
                 : 'Externo (API)'
           }
           sublabel="Ajuste conforme o tamanho da base"
-          icon={<Layers className="h-5 w-5" />}
           tone="success"
         />
       </div>
 
       {/* Strategy selector */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="mb-3 text-sm font-semibold text-slate-900">Modo de Operação do Warmup</h2>
+      <div className="sheet">
+        <h2 className="mb-3 text-sm font-semibold text-ink">Estratégia de aquecimento</h2>
         <div className="grid gap-3 md:grid-cols-3">
           {[
             {
               id: 'hybrid' as const,
-              title: 'Híbrido (Fase 1 → SaaS)',
+              title: 'Híbrida',
               desc: 'Permite combinar ponte externa (Instantly API) nas caixas críticas enquanto o pool nativo ganha volume.',
             },
             {
               id: 'native_pool' as const,
-              title: 'Pool Nativo OverB2B (Custo $0)',
+              title: 'Pool nativo',
               desc: 'Caixas de clientes/domínios diferentes trocam e-mails naturais e resgatam mensagens do Spam via IMAP.',
             },
             {
               id: 'external_only' as const,
-              title: 'Apenas Ponte Externa',
+              title: 'Externa',
               desc: 'Desliga o disparo nativo de warmup e delega 100% para sua conta externa conectada.',
             },
           ].map((opt) => (
             <button
               key={opt.id}
               disabled={saving}
+              aria-pressed={data.strategy === opt.id}
               onClick={() => updateStrategy(opt.id)}
-              className={`rounded-xl border p-4 text-left transition ${
-                data.strategy === opt.id
-                  ? 'border-indigo-600 bg-indigo-50/60 ring-1 ring-indigo-600'
-                  : 'border-slate-200 hover:bg-slate-50'
+              className={`border p-4 text-left transition ${
+                data.strategy === opt.id ? 'border-accent bg-positive/60' : 'border-line hover:bg-soft'
               }`}
             >
-              <p className="text-sm font-bold text-slate-900">{opt.title}</p>
-              <p className="mt-1 text-xs text-slate-600">{opt.desc}</p>
+              <p className="text-sm font-bold text-ink">{opt.title}</p>
+              <p className="mt-1 text-xs text-copy">{opt.desc}</p>
             </button>
           ))}
         </div>
       </div>
 
       {/* Ramp progress table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-        <div className="border-b border-slate-100 px-5 py-4">
-          <h2 className="text-sm font-semibold text-slate-900">Progresso de Ramp-Up por Caixa</h2>
+      <div className="data-table">
+        <div className="border-b border-line px-5 py-4">
+          <h2 className="text-sm font-semibold text-ink">Progresso por caixa</h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs font-semibold uppercase text-slate-500">
+            <thead className="bg-canvas text-xs font-semibold uppercase text-muted">
               <tr>
                 <th className="px-5 py-3">Caixa</th>
                 <th className="px-4 py-3">Status</th>
@@ -174,49 +165,52 @@ export default function WarmupPage() {
                 <th className="px-5 py-3 text-right">Warmup</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className="divide-y divide-line">
               {data.mailboxes.map((m) => {
                 const pct = Math.min(100, Math.round((m.warmup_days / 14) * 100));
                 return (
                   <tr key={m.id}>
-                    <td className="px-5 py-3.5">
-                      <p className="font-semibold text-slate-900">{m.email}</p>
-                      <p className="text-xs text-slate-500">
+                    <td data-label="Caixa" className="px-5 py-3.5">
+                      <p className="font-semibold text-ink">{m.email}</p>
+                      <p className="text-xs text-muted">
                         {m.client_name || 'Pool Semente'} • Modo: {m.warmup_mode}
                       </p>
                     </td>
-                    <td className="px-4 py-3.5">
+                    <td data-label="Status" className="px-4 py-3.5">
                       <MailboxStatusBadge status={m.status} />
                     </td>
-                    <td className="px-4 py-3.5 w-52">
-                      <div className="flex justify-between text-xs text-slate-600 mb-1">
+                    <td data-label="Curva (14 dias)" className="px-4 py-3.5 w-52">
+                      <div className="flex justify-between text-xs text-copy mb-1">
                         <span>Dia {m.warmup_days}</span>
                         <span>{pct}%</span>
                       </div>
-                      <div className="h-2 w-full rounded-full bg-slate-100">
+                      <div className="h-2 w-full bg-soft">
                         <div
-                          className={`h-full rounded-full ${
-                            pct >= 100 ? 'bg-emerald-500' : 'bg-amber-400'
-                          }`}
+                          className={`h-full ${pct >= 100 ? 'bg-accent' : 'bg-warning'}`}
                           style={{ width: `${pct}%` }}
                         />
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 tabular-nums text-xs font-semibold text-slate-800">
+                    <td
+                      data-label="Hoje / Meta"
+                      className="px-4 py-3.5 tabular-nums text-xs font-semibold text-ink"
+                    >
                       {m.warmup_sent_today} / {m.warmup_daily_target}
                     </td>
-                    <td className="px-4 py-3.5">
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700">
+                    <td data-label="Score" className="px-4 py-3.5">
+                      <span className="inline-flex items-center gap-1 text-xs font-bold text-accent">
                         <ShieldCheck className="h-3.5 w-3.5" /> {m.warmup_score}%
                       </span>
                     </td>
-                    <td className="px-5 py-3.5 text-right">
+                    <td data-label="Warmup" className="px-5 py-3.5 text-right">
                       <button
+                        aria-pressed={m.warmup_enabled}
+                        aria-label={`Warmup de ${m.email}`}
                         onClick={() => toggleMailboxWarmup(m.id, m.warmup_enabled)}
-                        className={`rounded-lg px-3 py-1 text-xs font-semibold ${
+                        className={`px-3 py-2 text-xs font-semibold ${
                           m.warmup_enabled
-                            ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                            : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                            ? 'bg-positive text-accent hover:bg-line'
+                            : 'bg-soft text-muted hover:bg-line'
                         }`}
                       >
                         {m.warmup_enabled ? 'Ligado' : 'Pausado'}
@@ -231,23 +225,22 @@ export default function WarmupPage() {
       </div>
 
       {/* Recent Warmup Logs */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="mb-3 text-sm font-semibold text-slate-900">
-          Últimas Trocas do Pool Nativo
-        </h2>
+      <div className="sheet">
+        <h2 className="mb-3 text-sm font-semibold text-ink">Trocas recentes no pool nativo</h2>
         {data.logs.length === 0 ? (
-          <p className="text-xs text-slate-400">
-            Nenhum evento de warmup nativo ainda. Conecte pelo menos 2 caixas em domínios diferentes para o worker iniciar as trocas automaticamente.
+          <p className="text-xs text-muted">
+            Nenhum evento de warmup nativo ainda. Conecte pelo menos 2 caixas em domínios diferentes para
+            o worker iniciar as trocas automaticamente.
           </p>
         ) : (
-          <div className="divide-y divide-slate-100 text-xs">
+          <div className="divide-y divide-line text-xs">
             {data.logs.map((l) => (
               <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                 <div>
-                  <span className="font-semibold text-slate-800">{l.from_email}</span>
-                  <span className="mx-1.5 text-slate-400">→</span>
-                  <span className="font-semibold text-slate-800">{l.to_email}</span>
-                  <span className="ml-2 text-slate-500">“{l.subject}”</span>
+                  <span className="font-semibold text-ink">{l.from_email}</span>
+                  <span className="mx-1.5 text-muted">→</span>
+                  <span className="font-semibold text-ink">{l.to_email}</span>
+                  <span className="ml-2 text-muted">“{l.subject}”</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Badge
@@ -261,7 +254,7 @@ export default function WarmupPage() {
                   >
                     {l.status}
                   </Badge>
-                  <span className="text-slate-400">
+                  <span className="text-muted">
                     {new Date(l.created_at).toLocaleTimeString('pt-BR')}
                   </span>
                 </div>

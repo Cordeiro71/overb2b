@@ -135,8 +135,13 @@ function CanvasStage({
         onSelectionChange={onSelectionChange}
         isValidConnection={(c) => c.source !== c.target}
         fitView
-        fitViewOptions={{ padding: 0.22, maxZoom: 0.95 }}
-        minZoom={0.35}
+        fitViewOptions={{
+          // Start at the trigger. The fit control still frames the entire flow.
+          nodes: nodes.filter((n) => n.type === 'trigger').slice(0, 1),
+          padding: { x: '14px', top: '20px', bottom: '76%' },
+          maxZoom: 1,
+        }}
+        minZoom={0.2}
         maxZoom={1.5}
         defaultEdgeOptions={{
           type: 'smoothstep',
@@ -144,7 +149,7 @@ function CanvasStage({
         }}
         deleteKeyCode={['Backspace', 'Delete']}
       >
-        <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#cbd5e1" />
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#c8c8c8" />
         <Controls showInteractive={false} position="bottom-right" />
       </ReactFlow>
     </div>
@@ -248,7 +253,7 @@ function EditorInner({ id }: { id: string }) {
         mailboxIds: data.mailboxIds || [],
       };
       setSettings(initialSettings);
-      setSavedSnapshot({ def: data.automation.definition, settings: initialSettings });
+      setSavedSnapshot({ def: fromFlow(flow.nodes, flow.edges), settings: initialSettings });
     } finally {
       setLoading(false);
     }
@@ -488,48 +493,41 @@ function EditorInner({ id }: { id: string }) {
   }
 
   if (loading || !payload) {
-    return <div className="h-[640px] animate-pulse rounded-2xl bg-slate-200" />;
+    return <div className="h-[640px] animate-pulse bg-line" />;
   }
 
   const auto = payload.automation;
   const inFlow = (payload.runStats.active || 0) + (payload.runStats.waiting || 0);
 
   return (
-    <div className="space-y-4">
+    <div className="studio space-y-4">
       {/* Top Studio Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <Link
             href="/automations"
-            className="rounded-lg border border-slate-200 bg-white p-2 text-slate-600 hover:bg-slate-50"
+            aria-label="Voltar aos fluxos"
+            className="border border-line bg-white p-2 text-copy hover:bg-canvas"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-xl font-bold tracking-tight text-slate-900">
+              <h1 className="truncate text-xl font-bold tracking-tight text-ink">
                 {settings.name || 'Fluxo sem nome'}
               </h1>
               <Badge
                 variant={
-                  auto.status === 'active'
-                    ? 'success'
-                    : auto.status === 'paused'
-                      ? 'warning'
-                      : 'neutral'
+                  auto.status === 'active' ? 'success' : auto.status === 'paused' ? 'warning' : 'neutral'
                 }
               >
-                {auto.status === 'active'
-                  ? 'Ativo'
-                  : auto.status === 'paused'
-                    ? 'Pausado'
-                    : 'Rascunho'}
+                {auto.status === 'active' ? 'Ativo' : auto.status === 'paused' ? 'Pausado' : 'Rascunho'}
               </Badge>
               {dirty && <Badge variant="warning">Não salvo</Badge>}
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              {auto.client_name} • {inFlow} no fluxo • {auto.entered_count} entraram •{' '}
-              {auto.goal_count} metas • v{auto.version}
+            <p className="mt-0.5 text-xs text-muted">
+              {auto.client_name} • {inFlow} no fluxo • {auto.entered_count} entraram • {auto.goal_count}{' '}
+              metas • v{auto.version}
             </p>
           </div>
         </div>
@@ -539,16 +537,16 @@ function EditorInner({ id }: { id: string }) {
             type="button"
             disabled={enrolling}
             onClick={handleEnrollLeads}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 border border-line bg-white px-3 py-2 text-xs font-semibold text-copy hover:bg-canvas disabled:opacity-60"
           >
             <UserPlus className="h-3.5 w-3.5" />
-            {enrolling ? 'Inscrevendo...' : 'Inscrever Leads'}
+            {enrolling ? 'Inscrevendo...' : 'Inscrever leads'}
           </button>
           <button
             type="button"
             onClick={handleDuplicate}
             title="Duplicar fluxo"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 border border-line bg-white px-3 py-2 text-xs font-semibold text-copy hover:bg-canvas"
           >
             <Copy className="h-3.5 w-3.5" />
           </button>
@@ -556,10 +554,8 @@ function EditorInner({ id }: { id: string }) {
             type="button"
             disabled={statusBusy || (auto.status !== 'active' && issues.length > 0)}
             onClick={toggleStatus}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50 ${
-              auto.status === 'active'
-                ? 'bg-amber-500 hover:bg-amber-600'
-                : 'bg-emerald-600 hover:bg-emerald-700'
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+              auto.status === 'active' ? 'bg-warning hover:bg-warning' : 'bg-accent hover:bg-accent'
             }`}
           >
             {auto.status === 'active' ? (
@@ -568,7 +564,7 @@ function EditorInner({ id }: { id: string }) {
               </>
             ) : (
               <>
-                <Play className="h-3.5 w-3.5" /> Ativar Fluxo
+                <Play className="h-3.5 w-3.5" /> Ativar fluxo
               </>
             )}
           </button>
@@ -576,7 +572,7 @@ function EditorInner({ id }: { id: string }) {
             type="button"
             disabled={!dirty || saving}
             onClick={() => void handleSave()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+            className="btn disabled:opacity-60"
           >
             <Save className="h-3.5 w-3.5" />
             {saving ? 'Salvando...' : 'Salvar (Ctrl+S)'}
@@ -585,42 +581,42 @@ function EditorInner({ id }: { id: string }) {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center justify-between border-b border-slate-200">
+      <div className="flex items-center justify-between border-b border-line">
         <div className="flex gap-1">
           <button
             type="button"
             onClick={() => setTab('flow')}
             className={`border-b-2 px-4 py-2.5 text-xs font-semibold transition ${
               tab === 'flow'
-                ? 'border-indigo-600 text-indigo-700'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                ? 'border-accent text-accent'
+                : 'border-transparent text-muted hover:text-ink'
             }`}
           >
-            Fluxo Visual
+            Fluxo visual
           </button>
           <button
             type="button"
             onClick={() => setTab('runs')}
             className={`border-b-2 px-4 py-2.5 text-xs font-semibold transition ${
               tab === 'runs'
-                ? 'border-indigo-600 text-indigo-700'
-                : 'border-transparent text-slate-500 hover:text-slate-800'
+                ? 'border-accent text-accent'
+                : 'border-transparent text-muted hover:text-ink'
             }`}
           >
-            Leads no Fluxo ({inFlow})
+            Leads no fluxo ({inFlow})
           </button>
         </div>
-        <span className="hidden text-[11px] text-slate-400 sm:inline">
+        <span className="hidden text-xs text-muted xl:inline">
           Dica: clique em um bloco na esquerda para encadear automaticamente abaixo do bloco selecionado.
         </span>
       </div>
 
       {toast && (
         <div
-          className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${
+          className={`border px-4 py-2.5 text-xs font-medium ${
             toast.type === 'ok'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-rose-200 bg-rose-50 text-rose-800'
+              ? 'border-line bg-positive text-accent'
+              : 'border-line bg-negative text-danger'
           }`}
         >
           {toast.text}
@@ -629,20 +625,20 @@ function EditorInner({ id }: { id: string }) {
 
       {/* Live Structural Issues Strip (Overmail style — click focuses node!) */}
       {issues.length > 0 && (
-        <div className="rounded-xl border border-amber-200 border-l-4 border-l-amber-500 bg-amber-50/70 px-4 py-3">
-          <div className="flex items-center gap-2 text-xs font-bold text-amber-900">
-            <AlertTriangle className="h-4 w-4 text-amber-600" />
+        <div className="border border-line border-l-4 border-l-warning bg-caution/70 px-4 py-3">
+          <div className="flex items-center gap-2 text-xs font-bold text-warning">
+            <AlertTriangle className="h-4 w-4 text-warning" />
             {issues.length} pendência(s) antes de ativar — clique para focar no bloco:
           </div>
-          <ul className="mt-1.5 space-y-1 text-xs text-amber-900">
+          <ul className="mt-1.5 space-y-1 text-xs text-warning">
             {issues.map((issue, idx) => (
               <li key={idx} className="flex items-center gap-1.5">
-                <span className="text-amber-500">•</span>
+                <span className="text-warning">•</span>
                 {issue.nodeId ? (
                   <button
                     type="button"
                     onClick={() => focusNode(issue.nodeId!)}
-                    className="underline decoration-dotted underline-offset-2 hover:text-indigo-700"
+                    className="underline decoration-dotted underline-offset-2 hover:text-accent"
                   >
                     {issueLabelPT(issue, nodeName)}
                   </button>
@@ -662,10 +658,10 @@ function EditorInner({ id }: { id: string }) {
           <div className="ob-auto-editor">
             {/* Left Palette */}
             <aside className="ob-auto-palette">
-              <p className="mb-2.5 text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
-                Blocos de Prospecção
+              <p className="mb-2.5 text-[10.5px] font-bold uppercase tracking-wider text-muted">
+                Blocos de prospecção
               </p>
-              <div className="space-y-1.5">
+              <div className="block-list">
                 {PALETTE_TYPES.map((type) => (
                   <button
                     key={type}
@@ -683,9 +679,9 @@ function EditorInner({ id }: { id: string }) {
                   </button>
                 ))}
               </div>
-              <div className="mt-5 rounded-xl bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-500">
-                <p className="flex items-center gap-1 font-semibold text-slate-700">
-                  <Sparkles className="h-3.5 w-3.5 text-indigo-600" /> Montagem rápida
+              <div className="mt-5 bg-canvas p-3 text-[11px] leading-relaxed text-muted">
+                <p className="flex items-center gap-1 font-semibold text-copy">
+                  <Sparkles className="h-3.5 w-3.5 text-accent" /> Montagem rápida
                 </p>
                 <p className="mt-1">
                   Arraste blocos para o canvas ou apenas <strong>clique</strong> para adicionar já
@@ -715,16 +711,17 @@ function EditorInner({ id }: { id: string }) {
                 />
               ) : selectedEdgeIds.length > 0 ? (
                 <div className="space-y-3">
-                  <p className="text-sm font-bold text-slate-900">
+                  <p className="text-sm font-bold text-ink">
                     {selectedEdgeIds.length} conexão(ões) selecionada(s)
                   </p>
-                  <p className="text-xs text-slate-500">
-                    Você pode remover esta seta ou arrastar uma nova conexão a partir de qualquer bolinha inferior dos blocos.
+                  <p className="text-xs text-muted">
+                    Você pode remover esta seta ou arrastar uma nova conexão a partir de qualquer bolinha
+                    inferior dos blocos.
                   </p>
                   <button
                     type="button"
                     onClick={removeSelectedEdges}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700"
+                    className="inline-flex items-center gap-1.5 bg-danger px-3.5 py-2 text-xs font-semibold text-white hover:bg-action"
                   >
                     <Trash2 className="h-3.5 w-3.5" /> Remover conexão
                   </button>
