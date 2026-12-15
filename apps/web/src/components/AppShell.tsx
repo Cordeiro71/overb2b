@@ -43,7 +43,7 @@ const groups = [
     items: [
       { href: '/dashboard', label: 'Hoje', icon: LayoutDashboard },
       { href: '/unibox', label: 'Unibox', icon: Inbox },
-      { href: '/leads', label: 'Leads', icon: Users },
+      { href: '/leads', label: 'Empresas', icon: Users },
       { href: '/campaigns', label: 'Campanhas', icon: Send },
       { href: '/automations', label: 'Fluxos', icon: Workflow },
     ],

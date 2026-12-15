@@ -1,10 +1,7 @@
-import { draftUniboxReply, query } from '@overb2b/core';
+import { draftUniboxReply, query, briefing, safeSuggestion } from '@overb2b/core';
 import { handleApiError, requireSession, resolveAiCallContext } from '@/lib/auth';
 
-export async function POST(
-  req: Request,
-  context: { params: Promise<{ threadId: string }> },
-) {
+export async function POST(req: Request, context: { params: Promise<{ threadId: string }> }) {
   try {
     const session = await requireSession();
     const { threadId } = await context.params;
@@ -32,6 +29,11 @@ export async function POST(
       [threadId],
     );
 
+    const b = thread.client_id
+      ? await briefing(session.organizationId, thread.client_id, threadId)
+      : null;
+    if (!b || b.risk)
+      return Response.json({ error: 'Confira o contexto e responda manualmente.' }, { status: 409 });
     const aiContext = await resolveAiCallContext(session, thread.client_id);
     const result = await draftUniboxReply({
       threadHistory: mRes.rows.map((m) => ({
@@ -40,7 +42,7 @@ export async function POST(
       })),
       leadName: thread.contact_name,
       company: thread.lead_company,
-      instruction: body.instruction,
+      instruction: [b.instruction, body.instruction].filter(Boolean).join('\n'),
       context: aiContext,
     });
 
@@ -51,11 +53,28 @@ export async function POST(
       );
     }
 
-    await query(
-      `update threads set ai_suggested_reply = $2, updated_at = now() where id = $1`,
-      [threadId, result.draft],
+    const previous = mRes.rows
+      .slice()
+      .reverse()
+      .find((m) => m.direction === 'outbound')?.body_text;
+    if (!safeSuggestion(result.draft, previous)) {
+      return Response.json(
+        {
+          error:
+            'Revise a abordagem manualmente. A sugestão repetiu a mensagem ou não passou pelos critérios de segurança.',
+        },
+        { status: 409 },
+      );
+    }
+    const saved = await query(
+      `update threads set ai_suggested_reply = $2, updated_at = now() where id = $1
+       and organization_id=$3 and ai_category not in ('unsubscribe','bounce','not_interested','ooo')
+       and (select id from conversation_messages where thread_id=$1 order by sent_at desc,id desc limit 1)=$4`,
+      [threadId, result.draft, session.organizationId, b.messageId],
     );
 
+    if (!saved.rowCount)
+      return Response.json({ error: 'A conversa mudou. Abra a mensagem mais recente.' }, { status: 409 });
     return Response.json(result);
   } catch (err) {
     return handleApiError(err);

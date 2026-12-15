@@ -299,7 +299,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         sender_name: mailbox.display_name,
       };
 
-      const rendered = renderColdEmail(
+      let rendered = renderColdEmail(
         currentStep.subject_template,
         currentStep.body_template,
         vars,
@@ -336,6 +336,12 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         );
         continue;
       }
+      if (reservation.variant) {
+        rendered = renderColdEmail(currentStep.subject_template, reservation.variant, vars, {
+          plainTextOnly: item.plain_text_only,
+        });
+      }
+
       const sendResult = await sendPlainTextEmail({
         messageId: reservation.messageId,
         fromEmail: mailbox.email,
@@ -354,7 +360,10 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
       );
 
       await withTransaction(async (tx) => {
-        await tx.query('update outreach_dispatches set sent_at=now() where action_key=$1', [reservation.key]);
+        await tx.query(
+          'update outreach_dispatches set sent_at=now(),simulated=$2 where action_key=$1',
+          [reservation.key, sendResult.simulated],
+        );
         // 1. Update mailbox counters
         await tx.query(
           `update mailboxes

@@ -192,12 +192,13 @@
 .skip-link {
   position: fixed;
   z-index: 40;
-  top: -100px;
+  top: 8px;
+  clip-path: inset(50%);
   background: white;
   padding: 12px;
 }
 .skip-link:focus {
-  top: 8px;
+  clip-path: none;
 }
 @media (max-width: 1023px) {
   .workspace {

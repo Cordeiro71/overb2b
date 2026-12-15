@@ -6,6 +6,7 @@ import {
   decryptJson,
   generateMessageId,
   todayQueue,
+  observe,
   withTransaction,
   stripHtmlToPlainText,
   type MailboxCredentials,
@@ -89,6 +90,7 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
           { status: 409 },
         );
       if (item && process.env.DRY_RUN_MODE?.toLowerCase() !== 'true') {
+        await observe(session.organizationId, [item], tx);
         await tx.query(
           `insert into recovery_actions(organization_id,client_id,thread_id,actor_id,request_key,item_key,action,details)
         values ($1,$2,$3,$4,$5,$6,'reply_pending',$7)`,

@@ -201,7 +201,7 @@ export default function LeadsPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="page-title">Leads</h1>
+          <h1 className="page-title">Empresas</h1>
           <p className="text-sm text-muted">
             Consulte os contatos e valide os endereços antes de enviar.
           </p>

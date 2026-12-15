@@ -21,7 +21,7 @@ function detectDelimiter(headerLine: string): string {
   return semicolons > commas ? ';' : ',';
 }
 
-function splitCsvLine(line: string, delimiter: string): string[] {
+export function splitCsvLine(line: string, delimiter: string): string[] {
   const values: string[] = [];
   let current = '';
   let inQuotes = false;

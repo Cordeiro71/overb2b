@@ -1,3 +1,4 @@
+import { commercialTick } from './commercial.js';
 import { processHistoryBatch } from './history.js';
 import http from 'node:http';
 import { Queue, Worker } from 'bullmq';
@@ -61,6 +62,8 @@ async function start(): Promise<void> {
           }
           return { sent, autoRuns };
         }
+        case 'commercial-tick':
+          return commercialTick();
         case 'history-import': return processHistoryBatch();
         case 'imap-sync': {
           const synced = await syncAllActiveMailboxesImap();
@@ -102,6 +105,7 @@ async function start(): Promise<void> {
     { name: 'warmup-tick' },
   );
 
+  await engineQueue.upsertJobScheduler('commercial-schedule', { every: 60_000 }, { name: 'commercial-tick' });
   await engineQueue.upsertJobScheduler('history-import-schedule',
     { every: 15_000 }, { name: 'history-import' });
 

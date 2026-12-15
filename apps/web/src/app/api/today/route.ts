@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { query, todayQueue, withTransaction, extractDomainFromEmail } from '@overb2b/core';
+import { query, observe, todayQueue, withTransaction, extractDomainFromEmail } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
 
 const id = z.string().regex(/^[1-9]\d{0,17}$/);
@@ -34,6 +34,7 @@ export async function GET(request: Request) {
         [org, client || null],
       ),
     ]);
+    await observe(org, items);
     return Response.json({
       items,
       users: users.rows,
@@ -81,6 +82,7 @@ export async function POST(request: Request) {
       const item = (await todayQueue(org, clientId, tx, threadId)).find((row) => row.key === key);
       if (!item || item.key !== key)
         return problem('Esta conversa mudou. Atualize a fila antes de continuar.', 409);
+      await observe(org, [item], tx);
       const manual = key.startsWith('c:');
       if (action === 'assign') {
         if (

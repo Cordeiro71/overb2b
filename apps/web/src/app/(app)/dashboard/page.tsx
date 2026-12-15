@@ -15,6 +15,9 @@ import {
 } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { Modal } from '@/components/ui';
+import Radar from '@/components/commercial/Radar';
+import Results from '@/components/commercial/Results';
+import { Evaluate } from '@/components/commercial/common';
 import Indicators from './Indicators';
 import HistoryImport from './HistoryImport';
 
@@ -215,12 +218,12 @@ function Change({
   );
 }
 
-function Queue({ client }: { client: string }) {
+function Queue({ client, tab, setTab }: { client: string; tab: string; setTab: (t: string) => void }) {
   const [data, setData] = useState<Data>();
   const [error, setError] = useState(false);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
-  const [tab, setTab] = useState<'act' | 'review'>('act');
+
   const [filter, setFilter] = useState('');
   const [expanded, setExpanded] = useState('');
   const [changing, setChanging] = useState<{ item: Item; action: Action }>();
@@ -295,8 +298,8 @@ function Queue({ client }: { client: string }) {
       </header>
       <section>
         <div className="flex flex-wrap-reverse items-center justify-between gap-x-4 gap-y-2 border-b border-rule">
-          <div className="flex gap-6 text-sm font-semibold">
-            {(['act', 'review'] as const).map((t) => (
+          <div className="flex gap-3 sm:gap-6 text-[13px] sm:text-sm font-semibold flex-wrap">
+            {(['act', 'review', 'radar', 'results'] as const).map((t) => (
               <button
                 key={t}
                 aria-pressed={tab === t}
@@ -309,33 +312,47 @@ function Queue({ client }: { client: string }) {
                   (tab === t ? 'border-ink' : 'border-transparent text-muted hover:text-ink')
                 }
               >
-                {t === 'act' ? 'Para agir' : 'Conferir'}{' '}
-                <span className={'tabular-nums text-xs ' + (tab === t ? 'text-accent' : '')}>
-                  {data ? (t === 'act' ? active : review).length : '–'}
-                </span>
+                {t === 'act'
+                  ? 'Para agir'
+                  : t === 'review'
+                    ? 'Conferir'
+                    : t === 'radar'
+                      ? 'Radar'
+                      : 'Resultados'}{' '}
+                {(t === 'act' || t === 'review') && (
+                  <span className={'tabular-nums text-xs ' + (tab === t ? 'text-accent' : '')}>
+                    {data ? (t === 'act' ? active : review).length : '–'}
+                  </span>
+                )}
               </button>
             ))}
           </div>
-          <div className="flex gap-2 items-center">
-            <select
-              aria-label="Filtrar por responsável"
-              className="border border-line px-3 text-sm"
-              value={filter}
-              onChange={(e) => {
-                setFilter(e.target.value);
-                setLimit(25);
-              }}
-            >
-              <option value="">Todos os responsáveis</option>
-              <option value="mine">Minhas conversas</option>
-              <option value="free">Sem responsável</option>
-            </select>
-            <button className="icon-button" onClick={refresh} aria-label="Atualizar fila">
-              <RefreshCw size={15} />
-            </button>
-          </div>
+          {(tab === 'act' || tab === 'review') && (
+            <div className="flex gap-2 items-center">
+              <select
+                aria-label="Filtrar por responsável"
+                className="border border-line px-3 text-sm"
+                value={filter}
+                onChange={(e) => {
+                  setFilter(e.target.value);
+                  setLimit(25);
+                }}
+              >
+                <option value="">Todos os responsáveis</option>
+                <option value="mine">Minhas conversas</option>
+                <option value="free">Sem responsável</option>
+              </select>
+              <button className="icon-button" onClick={refresh} aria-label="Atualizar fila">
+                <RefreshCw size={15} />
+              </button>
+            </div>
+          )}
         </div>
-        {error ? (
+        {tab === 'radar' ? (
+          <Radar client={client} />
+        ) : tab === 'results' ? (
+          <Results client={client} />
+        ) : error ? (
           <button className="text-danger text-sm py-8" onClick={refresh}>
             Não foi possível carregar a fila. Tentar novamente
           </button>
@@ -477,6 +494,7 @@ function Queue({ client }: { client: string }) {
                             {i.incomplete && (
                               <p>O histórico pode não incluir todas as respostas enviadas.</p>
                             )}
+                            <Evaluate client={i.clientId} thread={i.id} item={i.key} />
                             <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs font-medium pt-2">
                               {(['resolved', 'dismiss', 'block'] as const).map((a) => (
                                 <button
@@ -506,7 +524,7 @@ function Queue({ client }: { client: string }) {
           </>
         )}
       </section>
-      {data && (
+      {data && (tab === 'act' || tab === 'review') && (
         <footer className="text-xs text-muted flex gap-x-5 gap-y-2 flex-wrap">
           <span>Últimos 30 dias</span>
           <span>
@@ -529,6 +547,14 @@ function Queue({ client }: { client: string }) {
 }
 
 export default function Dashboard() {
-  const { selectedClientId } = useClientScope();
-  return <Queue client={selectedClientId} key={selectedClientId} />;
+  const { selectedClientId, setSelectedClientId } = useClientScope();
+  const [tab, setTab] = useState('act');
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('connect') && params.get('client')) {
+      setTab('radar');
+      setSelectedClientId(params.get('client')!);
+    }
+  }, [setSelectedClientId]);
+  return <Queue client={selectedClientId} tab={tab} setTab={setTab} key={selectedClientId} />;
 }

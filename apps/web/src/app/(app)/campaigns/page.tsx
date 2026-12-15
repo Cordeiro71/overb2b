@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
+import StudyPanel from '@/components/commercial/Study';
 import Link from 'next/link';
 import { Pause, Play, Plus, Send, ShieldCheck, Sparkles, Trash2, UserPlus } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
@@ -8,6 +9,7 @@ import { Badge } from '@/components/ui';
 
 interface CampaignRow {
   id: string;
+  client_id: string;
   client_name: string;
   name: string;
   status: string;
@@ -221,6 +223,7 @@ export default function CampaignsPage() {
                     </p>
                   </div>
                 </div>
+                <StudyPanel client={c.client_id} campaign={c.id} />
               </div>
             );
           })}

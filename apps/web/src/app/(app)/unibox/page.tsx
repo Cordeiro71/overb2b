@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Archive, ArrowLeft, Ban, Inbox, RefreshCw, Send, Sparkles, Wand2 } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
+import { Outcome, request } from '@/components/commercial/common';
 import { Returns } from './Returns';
 import { AiCategoryBadge } from '@/components/ui';
 
@@ -244,6 +245,13 @@ function Conversation({
   const [initialRecovery] = useState(recovery);
   const [detail, setDetail] = useState<ThreadDetail | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
+  const [brief, setBrief] = useState<{
+    draft?: string;
+    reason: string;
+    agenda?: string;
+    fact?: string;
+    risk: boolean;
+  }>();
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
@@ -257,7 +265,18 @@ function Conversation({
         if (!r.ok) throw new Error();
         return r.json();
       })
-      .then((d: { thread: ThreadDetail; messages: MessageRow[] }) => {
+      .then(async (d: { thread: ThreadDetail; messages: MessageRow[] }) => {
+        const result = d.thread.client_id
+          ? await request<{ brief: typeof brief }>(
+              d.thread.client_id,
+              undefined,
+              'brief&thread=' + activeId + '&key=' + encodeURIComponent(initialRecovery?.key || ''),
+              controller.signal,
+            ).catch(() => undefined)
+          : undefined;
+        if (controller.signal.aborted) return;
+        const b = result?.brief;
+        setBrief(b);
         setDetail(d.thread);
         setMessages(d.messages);
         const name = d.thread.contact_name?.trim().split(/\s+/)[0];
@@ -268,7 +287,13 @@ function Conversation({
             : initialRecovery?.reason === 'return'
               ? 'Estou retomando nossa conversa. Este é um bom momento para falarmos?'
               : 'Podemos retomar nossa conversa? Qual seria o melhor próximo passo para você?';
-        setReplyText(initialRecovery ? intro + '\n\n' + opening : d.thread.ai_suggested_reply || '');
+        setReplyText(
+          b?.risk
+            ? ''
+            : initialRecovery?.review || initialRecovery?.reason === 'commitment'
+              ? intro + '\n\n' + opening
+              : b?.draft || '',
+        );
       })
       .catch(() => {
         if (!controller.signal.aborted) setNotice('Não foi possível abrir esta conversa.');
@@ -300,6 +325,7 @@ function Conversation({
         return;
       }
       setReplyText('');
+      setBrief(undefined);
       clearRecovery();
       setNotice('Resposta enviada.');
       await loadThreads();
@@ -433,6 +459,7 @@ function Conversation({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          {detail.client_id && <Outcome client={detail.client_id} thread={detail.id} />}
           {detail.client_id && <Returns threadId={detail.id} refresh={loadThreads} />}
           <button
             disabled={classifying}
@@ -503,6 +530,25 @@ function Conversation({
               ? 'Confira os enviados e o contexto antes de responder.'
               : 'Revise o rascunho antes de enviar.'}
           </p>
+        )}
+        {brief && (
+          <div className="flex flex-wrap gap-2 items-center text-xs text-copy">
+            <span>
+              {brief.reason}
+              {brief.fact ? ' · ' + brief.fact : ''}
+            </span>
+            {brief.agenda && !brief.risk && (
+              <button
+                type="button"
+                className="text-accent font-medium"
+                onClick={() =>
+                  setReplyText((t) => (t.includes(brief.agenda!) ? t : t + '\n\n' + brief.agenda))
+                }
+              >
+                Adicionar agenda
+              </button>
+            )}
+          </div>
         )}
         {notice && (
           <div role="status" className="bg-soft px-3 py-2 text-xs font-medium text-copy">

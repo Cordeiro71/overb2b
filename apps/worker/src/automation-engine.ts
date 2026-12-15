@@ -592,7 +592,10 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
           refsChain = Array.from(new Set([...refsChain, rootMsgId, sendRes.messageId]));
 
           await withTransaction(async (tx) => {
-            await tx.query('update outreach_dispatches set sent_at=now() where action_key=$1', [reservation.key]);
+            await tx.query(
+              'update outreach_dispatches set sent_at=now(),simulated=$2 where action_key=$1',
+              [reservation.key, sendRes.simulated],
+            );
             await tx.query(
               `update mailboxes
                set sent_today = sent_today + 1, sent_total = sent_total + 1,

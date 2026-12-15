@@ -1,4 +1,4 @@
-import { generateMessageId, withTransaction } from '@overb2b/core';
+import { arm, generateMessageId, withTransaction } from '@overb2b/core';
 
 type Dispatch = {
   organizationId: string;
@@ -16,7 +16,7 @@ type Dispatch = {
  */
 export async function reserveDispatch(
   input: Dispatch,
-): Promise<{ key: string; messageId: string } | null> {
+): Promise<{ key: string; messageId: string; variant?: string } | null> {
   const { organizationId, clientId, leadId, mailboxId, id, step, worker, email } = input;
   const campaign = input.kind === 'campaign';
   const key = [input.kind, id, step].join(':');
@@ -47,6 +47,15 @@ export async function reserveDispatch(
       [leadId, organizationId, clientId, lead.company_id, email, mailboxId],
     );
     if (!ready.rowCount) return null;
+    const cap = await tx.query(
+      `select p.cooldown from commercial_profiles p join outreach_dispatches d on true
+      join leads l on l.id=d.lead_id and l.client_id=p.client_id
+      where p.client_id=$1 and (l.id=$2 or l.company_id=$3)
+      group by p.cooldown,p.weekly_cap having max(d.sent_at)>now()-p.cooldown*interval '1 day'
+        or count(*) filter(where d.sent_at>now()-interval '7 days')>=p.weekly_cap`,
+      [clientId, leadId, lead.company_id],
+    );
+    if (cap.rowCount) return null;
     const current = campaign
       ? await tx.query(
           `select cl.id from campaign_leads cl join campaigns c on c.id=cl.campaign_id
@@ -76,12 +85,37 @@ export async function reserveDispatch(
       [leadId, lead.company_id, campaign ? id : null, campaign ? null : id],
     );
     if (other.rowCount) return null;
+    let variant: string | undefined;
+    if (input.kind === 'campaign' && input.step === 1) {
+      const {
+        rows: [cp],
+      } = await tx.query(
+        `select c.id,c.daily_max_leads,c.timezone,p.variant,p.control_body,p.ended_at from campaigns c
+        join campaign_leads cl on cl.campaign_id=c.id left join commercial_plans p on p.campaign_id=c.id where cl.id=$1 for update of c`,
+        [id],
+      );
+      const used = await tx.query(
+        `select count(*)::int n from outreach_dispatches d join campaign_leads cl on cl.id=d.campaign_lead_id
+       where cl.campaign_id=$1 and d.action_key like 'campaign:%:1' and (d.created_at at time zone $2)::date=(now() at time zone $2)::date`,
+        [cp.id, cp.timezone],
+      );
+      if (used.rows[0].n >= cp.daily_max_leads) return null;
+      if (cp.variant && !cp.ended_at && lead.company_id) {
+        const allocation = arm(cp.id, lead.company_id);
+        await tx.query(
+          `insert into commercial_trials(organization_id,client_id,campaign_id,company_id,arm)
+         values($1,$2,$3,$4,$5) on conflict do nothing`,
+          [organizationId, clientId, cp.id, lead.company_id, allocation],
+        );
+        variant = allocation === 'B' ? cp.variant : cp.control_body || undefined;
+      }
+    }
     const messageId = generateMessageId(ready.rows[0].sender);
     const inserted = await tx.query(
       `insert into outreach_dispatches (action_key,lead_id,mailbox_id,campaign_lead_id,run_id,smtp_message_id)
        values ($1,$2,$3,$4,$5,$6) on conflict do nothing`,
       [key, leadId, mailboxId, campaign ? id : null, campaign ? null : id, messageId],
     );
-    return inserted.rowCount ? { key, messageId } : null;
+    return inserted.rowCount ? { key, messageId, variant } : null;
   });
 }

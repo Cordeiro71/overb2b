@@ -2,6 +2,10 @@
 
 **OverB2B** é um aplicativo nativo do **Ecossistema OverRoi**, 100% self-hosted (pronto para **Dokploy**), projetado para operar prospecção outbound B2B com entregabilidade padrão-ouro, isolamento multi-cliente sem taxa por subconta e governança centralizada de IA e identidade pelo **OverRoi ID**.
 
+## Piloto comercial V2
+
+Consulte a [fundação](docs/fundacao-v2.md), a [recuperação dos últimos 90 dias](docs/recuperacao-v2.md) e o [guia de Radar, metas, resultados e conexões](docs/comercial-v2.md).
+
 ## Recursos incluídos
 
 - **Integração Nativa ao Ecossistema OverRoi (`@overroi/id-sdk@0.7.6` + `@overroi/connect@0.7.3`):**

@@ -44,7 +44,10 @@ export async function todayQueue(
        l.company_id,coalesce(l.company,co.name) company,coalesce(k.owner_id,t.owner_id) owner_id,
        u.name owner_name,t.ai_category,m.id message_id,m.direction,m.sent_at,m.body_text,m.auto_reply,
        outbox.id outbound_id,outbox.sent_at last_outbound, outbox.body_text last_text,m.source,m.sent_covered,k.id commitment_id,k.due_at,k.action,
-       exists(select 1 from recovery_actions a where a.thread_id=t.id
+       exists(select 1 from commercial_events e where e.client_id=t.client_id and e.decision='confirmed'
+         and (e.thread_id=t.id or e.company_id=l.company_id and e.kind in ('won','lost'))
+         and e.kind in ('won','lost','qualified','proposal') and e.occurred_at>=m.sent_at)
+       or exists(select 1 from recovery_actions a where a.thread_id=t.id
          and a.action in ('dismiss','resolved','meeting','reply','snooze')
          and (a.item_key='m:'||m.id or a.details->>'messageId'=m.id::text)) suppressed_signal,
        exists(select 1 from threads other join conversation_messages outmsg on outmsg.thread_id=other.id
