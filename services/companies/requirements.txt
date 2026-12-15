@@ -1,3 +1,9 @@
+# Versões fixas: são as que passam nos testes. Sem isso, cada deploy pegaria a versão mais nova de cada biblioteca.
 fastapi==0.165.0
 uvicorn[standard]==0.54.0
 duckdb==2.0.1
+pyarrow==26.0.1
+pandas==3.1.1
+numpy==2.5.5
+httpx==0.28.1
+h3==4.5.1

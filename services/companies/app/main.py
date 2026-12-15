@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from .store import Store
+from .territory.main import app as territory, lifespan as territory_lifespan
 from .datapack import garantir_datapack
 from .empresas import (
     METODOS, PORTES, _referencia, _sem_acento, exportar_csv, listar as listar_empresas,
@@ -29,13 +30,17 @@ async def lifespan(app: FastAPI):
                           repo=os.getenv("DATAPACK_REPO") or "Cordeiro71/br-dados-site")
         app.state.store = Store(root)
     try:
-        yield
+        async with territory_lifespan(territory):
+            yield
     finally:
         if app.state.store is not None:
             app.state.store.close()
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+app.mount("/territory", territory)
 
 
 def _erro(status, codigo, mensagem):
@@ -61,7 +66,7 @@ def envelope(data):
 def health():
     if app.state.store is None:
         return {"status": "sem_dados"}
-    return {"status": "ok", "data_ref": _referencia(store())}
+    return {"status": "ok", "data_ref": _referencia(store()), "territory": territory.state.store is not None}
 
 
 @app.get("/v1/busca")
@@ -260,3 +265,30 @@ def estabelecimentos_pontos(
 ):
     filtros = _filtros_empresas(h3_r7, h3_r8, municipio, secao, divisao, cnae, porte, mei, abertura_de, abertura_ate, metodo_geo, False, q, (min_lon, min_lat, max_lon, max_lat))
     return envelope(pontos_empresas(store(), filtros, limite))
+
+
+@app.get("/v1/densidade")
+def densidade(
+    resolucao: int = Query(ge=7, le=8),
+    h3_r7: str | None = None,
+    h3_r8: str | None = None,
+    municipio: str | None = None,
+    secao: str | None = None,
+    divisao: str | None = None,
+    cnae: str | None = None,
+    porte: str | None = None,
+    mei: bool | None = None,
+    abertura_de: str | None = None,
+    abertura_ate: str | None = None,
+    metodo_geo: str | None = None,
+    q: str | None = None,
+    min_lon: float | None = None,
+    min_lat: float | None = None,
+    max_lon: float | None = None,
+    max_lat: float | None = None,
+):
+    filtros = _filtros_empresas(h3_r7, h3_r8, municipio, secao, divisao, cnae, porte, mei, abertura_de, abertura_ate, metodo_geo, False, q, (min_lon, min_lat, max_lon, max_lat))
+    if not municipio:
+        raise _erro(400, "MUNICIPIO", "Escolha uma cidade.")
+    from .empresas import densidade_municipal
+    return envelope(densidade_municipal(store(), filtros, resolucao))

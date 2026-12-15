@@ -7,9 +7,9 @@ type Context = { params: Promise<{ action: string }> };
 const fail = (error: string, status = 400) => Response.json({ error }, { status });
 const handle = (e: unknown) =>
   e instanceof CatalogError ? fail(e.message, e.status) : handleApiError(e);
-const route = z.enum(['status', 'cities', 'list', 'summary', 'points', 'csv']);
+const route = z.enum(['status', 'cities', 'list', 'summary', 'points', 'density', 'csv']);
 const keys = new Set(
-  'municipio secao divisao cnae porte mei abertura_de abertura_ate metodo_geo incluir_sede q ordem pagina limite h3_r7 h3_r8 min_lat min_lon max_lat max_lon'.split(
+  'municipio secao divisao cnae porte mei abertura_de abertura_ate metodo_geo incluir_sede q ordem pagina limite h3_r7 h3_r8 min_lat min_lon max_lat max_lon resolucao'.split(
     ' ',
   ),
 );
@@ -116,7 +116,7 @@ export async function POST(req: Request, ctx: Context) {
       if (!destination.offer)
         return fail('Defina a oferta em Preferências antes de incluir empresas.', 409);
       const save = (commit: boolean) =>
-        importMarketRows(tx, org, client, 'receita', data.data_ref, rows, commit);
+        importMarketRows(tx, org, client, 'receita', data.data_ref, rows, commit, municipio);
       const counts = await save(false);
       const digest = eventKey(
         org,

@@ -177,15 +177,25 @@ test('commercial isolated PostgreSQL', { skip: !process.env.TEST_DATABASE_URL },
       { cnpj: '04252011000110', name: 'Base', region: 'RJ', segment: 'Tecnologia', size: 'Demais', date: null },
     ];
     const load = (apply) =>
-      withTransaction((tx) => importMarketRows(tx, org, client, 'receita', '2026-11', rows, apply));
+      withTransaction((tx) => importMarketRows(tx, org, client, 'receita', '2026-11', rows, apply, '3304557'));
     const expected = { total: 1, added: 0, known: 1, linked: 1, skipped: 0 };
     assert.deepEqual(await load(false), expected);
     assert.deepEqual(await load(true), expected);
     const [entry] = await list();
     assert.equal(entry.source, 'overintel');
+    assert.equal(entry.market_municipality, null);
     assert.equal(entry.region, 'SP');
     assert.equal(entry.eligible, true);
     assert.equal((await radar(org, other)).length, 0);
+  });
+  await t.test('catalog keeps the municipality of the selected establishment on first inclusion', async () => {
+    const rows = [
+      { cnpj: '11222333000181', name: 'Teste', region: 'SP', segment: 'Serviços', size: 'Demais', date: null },
+    ];
+    await withTransaction((tx) => importMarketRows(tx, org, other, 'receita', '2026-11', rows, true, '3509502'));
+    const [account] = await radar(org, other);
+    assert.equal(account.market_municipality, '3509502');
+    await query('delete from companies where client_id=$1 and id=$2', [other, account.company_id]);
   });
   await t.test('authorized monitor creates one review and waits for confirmation', async () => {
     for (const body of ['Vaga comercial', 'Nova vaga de tecnologia', 'Nova vaga de tecnologia']) {

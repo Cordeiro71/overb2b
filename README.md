@@ -76,4 +76,4 @@ npm run dev:worker
 
 ## Cadastro de empresas
 
-Consulte o [guia de instalação e uso](docs/empresas.md) para ativar **Empresas → Buscar empresas** e importar a seleção para o Radar.
+Consulte o [guia de instalação e uso](docs/empresas.md) para ativar **Empresas → Buscar empresas**, comparar mercados, explorar mapas e levar a seleção para o Radar.

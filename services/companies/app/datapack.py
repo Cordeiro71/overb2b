@@ -14,6 +14,30 @@ TAG_V2 = "datapack-v2"
 SHA_V2 = "SHA256SUMS"
 OBRIGATORIOS_V2 = ("estabelecimentos.parquet", "setor_h3r7.parquet")
 
+RELEASE = "2026-11-20"
+VERSAO = "datapack-v1"
+
+# Arquivos que a API precisa. O SHA oficial lista também CSV, schema e o markdown.
+TERRITORIO = (
+    "indicador_catalogo.parquet",
+    "perfil_uf.parquet",
+    "perfil_municipio.parquet",
+    "perfil_grade_h3r7.parquet",
+    "perfil_grade_h3r8.parquet",
+    "malha_uf_2025.geojson",
+    "malha_municipios_2025.geojson",
+)
+
+TERRITORIO_V2 = (
+    "serie_municipio.parquet",
+    "serie_uf.parquet",
+    "setor_h3r7.parquet",
+    "setor_h3r8.parquet",
+    "indicador_catalogo.parquet",
+    "DATAPACK_V2.md",
+)
+
+
 def sha256_arquivo(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -98,6 +122,42 @@ def garantir_datapack(data_dir: Path, *, token: str, tag: str, repo: str) -> Pat
                 obrigatorios=OBRIGATORIOS_V2,
                 sha_nome=SHA_V2,
             )
+        finally:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    return data_dir
+
+
+def garantir_territorio(data_dir: Path, *, token: str, tag: str, repo: str) -> Path:
+    """Garante os arquivos no volume. Não baixa de novo o que já confere o SHA-256."""
+
+    data_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = data_dir / ".download.lock"
+    lock_path.touch(exist_ok=True)
+    import fcntl
+
+    with lock_path.open("a+") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            # O catálogo do v2 substitui o do v1 e tem o mesmo nome: quem confere o arquivo é o manifesto do v2.
+            # Conferir pelo do v1 fazia todo início baixar o catálogo duas vezes, ou falhar sem token.
+            _garantir_conjunto(
+                data_dir,
+                token=token,
+                tag=tag,
+                repo=repo,
+                obrigatorios=tuple(n for n in TERRITORIO if n not in TERRITORIO_V2),
+                sha_nome="datapack.sha256",
+            )
+            tag_v2 = os.environ.get("DATAPACK_TAG_V2", TAG_V2).strip() or TAG_V2
+            _garantir_conjunto(
+                data_dir,
+                token=token,
+                tag=tag_v2,
+                repo=repo,
+                obrigatorios=TERRITORIO_V2,
+                sha_nome=SHA_V2,
+            )
+            _garantir_curadoria(data_dir, token=token, tag=tag_v2, repo=repo)
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
     return data_dir
@@ -214,3 +274,71 @@ def _conferir_obrigatorios(data_dir: Path, manifesto: dict[str, str], obrigatori
         obtido = sha256_arquivo(path)
         if obtido != esperado:
             raise RuntimeError(f"SHA-256 de {nome} não confere com {sha_nome}.")
+
+
+CURADORIA = "rotulos_curados.csv"
+MANIFESTO_CURADORIA = "rotulos_curados.manifest"
+# O arquivo publicado tem ~529 KB. Abaixo disso é download truncado.
+TAMANHO_MINIMO_CURADORIA = 400_000
+
+
+def _manifesto_local_confere(path: Path, manifesto: Path) -> bool:
+    if not path.exists() or not manifesto.exists() or path.stat().st_size == 0:
+        return False
+    partes = manifesto.read_text(encoding="utf-8").split()
+    if len(partes) < 2:
+        return False
+    try:
+        tamanho = int(partes[1])
+    except ValueError:
+        return False
+    return path.stat().st_size == tamanho and sha256_arquivo(path) == partes[0].lower()
+
+
+def _escrever_manifesto_local(path: Path) -> None:
+    destino = path.with_name(MANIFESTO_CURADORIA)
+    destino.write_text(f"{sha256_arquivo(path)} {path.stat().st_size}\n", encoding="utf-8")
+    os.chmod(destino, 0o644)
+
+
+def _garantir_curadoria(data_dir: Path, *, token: str, tag: str, repo: str) -> None:
+    """Baixa rotulos_curados.csv. Se a release não o lista no SHA, valida tamanho e grava um manifesto local."""
+
+    path = data_dir / CURADORIA
+    sha_path = data_dir / SHA_V2
+    oficial = ler_manifesto(sha_path.read_text(encoding="utf-8")) if sha_path.exists() else {}
+    esperado = oficial.get(CURADORIA)
+    if esperado:
+        if path.exists() and sha256_arquivo(path) == esperado:
+            return
+        if not token:
+            raise RuntimeError(f"SHA-256 de {CURADORIA} não confere com {SHA_V2} e não há token para baixar.")
+        assets = _assets_da_release(repo, tag, token)
+        if CURADORIA not in assets:
+            raise RuntimeError(f"A release {tag} não tem o asset {CURADORIA}.")
+        _baixar_asset(assets[CURADORIA], token, path)
+        if sha256_arquivo(path) != esperado:
+            path.unlink(missing_ok=True)
+            raise RuntimeError(f"SHA-256 de {CURADORIA} não confere depois do download.")
+        return
+
+    local = data_dir / MANIFESTO_CURADORIA
+    if _manifesto_local_confere(path, local):
+        return
+    if not token:
+        if path.exists() and path.stat().st_size >= TAMANHO_MINIMO_CURADORIA:
+            _escrever_manifesto_local(path)
+            return
+        raise RuntimeError(
+            f"{CURADORIA} ausente em {data_dir}. "
+            "Defina DATAPACK_GITHUB_TOKEN para baixar a release datapack-v2."
+        )
+    assets = _assets_da_release(repo, tag, token)
+    if CURADORIA not in assets:
+        raise RuntimeError(f"A release {tag} não tem o asset {CURADORIA}.")
+    _baixar_asset(assets[CURADORIA], token, path)
+    if path.stat().st_size < TAMANHO_MINIMO_CURADORIA:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"{CURADORIA} veio menor do que o arquivo publicado.")
+    _escrever_manifesto_local(path)
+    os.chmod(path, 0o644)

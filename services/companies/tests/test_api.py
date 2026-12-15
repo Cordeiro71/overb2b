@@ -114,3 +114,17 @@ def test_volume_incompleto_e_hash(tmp_path):
     (tmp_path / "estabelecimentos.parquet").write_bytes(b"invalid")
     with pytest.raises(RuntimeError, match="SHA-256"):
         load()
+
+
+def test_densidade_geolocalizada_por_setor(client):
+    import h3
+
+    params = {"municipio": "3550308", "resolucao": 7, "secao": "C"}
+    data = client.get("/v1/densidade", params=params).json()["data"]
+    assert data["contagens"] == [1]
+    assert data["valores"] == [1 / h3.cell_area(data["ids"][0], unit="km^2")]
+    params["secao"] = "S"
+    assert client.get("/v1/densidade", params=params).json()["data"]["contagens"] == []
+    params["resolucao"] = 9
+    assert client.get("/v1/densidade", params=params).status_code == 422
+    assert client.get("/health").json()["territory"] is False

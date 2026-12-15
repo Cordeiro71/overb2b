@@ -288,3 +288,21 @@ def pontos(store: Store, filtros: dict[str, Any], limite: int = LIMITE_PONTOS) -
             params,
         ))
     return {"total": int(total), "limite": limite, "itens": itens}
+
+
+def densidade_municipal(store: Store, filtros: dict[str, Any], resolucao: int):
+    """Conta todas as empresas do recorte antes do limite de marcadores."""
+    import h3
+    coluna = "h3_r7" if resolucao == 7 else "h3_r8"
+    where, args = _where({**filtros, "somente_pontos": True})
+    with store._lock:
+        rows = store.con.execute(
+            f"SELECT {coluna}, count(*) FROM estabelecimentos WHERE {where} GROUP BY 1",
+            args,
+        ).fetchall()
+    rows = [(cell, count) for cell, count in rows if cell and h3.is_valid_cell(cell)]
+    return {
+        "ids": [cell for cell, _ in rows],
+        "valores": [count / h3.cell_area(cell, unit="km^2") for cell, count in rows],
+        "contagens": [count for _, count in rows],
+    }

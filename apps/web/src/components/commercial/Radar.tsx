@@ -41,6 +41,7 @@ type Account = {
   cnpj_root: string;
   segment: string;
   region: string;
+  market_municipality: string | null;
   size_band: string;
   source: string;
   source_version: string;
@@ -369,6 +370,22 @@ function Detail({
             ? ' · Abertura em ' + new Date(r.established).toLocaleDateString('pt-BR', { timeZone: 'UTC' })
             : ''}
         </p>
+        {r.market_municipality && (
+          <div className="flex gap-4">
+            <Link
+              className={link}
+              href={'/companies/market?municipio=' + r.market_municipality + '&vista=mercado'}
+            >
+              Mercado da cidade
+            </Link>
+            <Link
+              className={link}
+              href={'/companies/market?municipio=' + r.market_municipality + '&vista=mapa'}
+            >
+              Mapa de empresas
+            </Link>
+          </div>
+        )}
         {r.thread_id && (
           <Link className={link} href={'/unibox?threadId=' + r.thread_id}>
             Abrir última conversa

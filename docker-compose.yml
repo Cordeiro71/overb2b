@@ -90,7 +90,7 @@ services:
       DATAPACK_TAG_V2: ${DATAPACK_TAG_V2:-datapack-v2}
     volumes:
       - overb2b_companies:/data
-    mem_limit: ${COMPANIES_MEM_LIMIT:-2g}
+    mem_limit: ${COMPANIES_MEM_LIMIT:-4g}
     networks:
       - overb2b_net
 

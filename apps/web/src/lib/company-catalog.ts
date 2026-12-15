@@ -32,22 +32,34 @@ export const paths = {
   points: 'v1/estabelecimentos/pontos',
   csv: 'v1/estabelecimentos.csv',
   selection: 'v1/selecao',
+  density: 'v1/densidade',
 } as const;
 export async function catalog(
   path: keyof typeof paths,
   params = new URLSearchParams(),
   selection?: object,
 ) {
+  return internalRequest(paths[path], params, selection);
+}
+
+const territoryPath =
+  /^(?:meta\/(?:indicadores|ufs)|serie\/(?:indicadores|mapa|crescimento|lugar\/[0-9]{7})|setor\/(?:grade|opcoes)|area\/(?:totais|celulas)|geocode|busca|valores|mediana|ranking|geo\/(?:uf|municipios)|lugar\/(?:uf\/[A-Z]{2}|municipio\/[0-9]{7}|h3r[78]\/[0-9a-f]{15}))$/;
+export async function territory(path: string, params = new URLSearchParams(), body?: object) {
+  if (!territoryPath.test(path) || (path === 'area/totais') !== !!body)
+    throw new CatalogError('Consulta indisponível.', 404);
+  return internalRequest('territory/v1/' + path, params, body);
+}
+async function internalRequest(path: string, params: URLSearchParams, selection?: object) {
   const origin = process.env.COMPANIES_INTERNAL_URL?.replace(/\/+$/, '');
   if (!origin || !/^https?:\/\//.test(origin))
     throw new CatalogError('O catálogo de empresas não está configurado.');
-  const res = await fetch(origin + '/' + paths[path] + '?' + params.toString(), {
+  const res = await fetch(origin + '/' + path + '?' + params.toString(), {
     method: selection ? 'POST' : 'GET',
     body: selection ? JSON.stringify(selection) : undefined,
     headers: selection ? { 'content-type': 'application/json' } : undefined,
     cache: 'no-store',
     redirect: 'error',
-    signal: AbortSignal.timeout(path === 'status' ? 5000 : 60000),
+    signal: AbortSignal.timeout(path === 'health' ? 5000 : 60000),
   }).catch(() => null);
   if (!res || res.status >= 500)
     throw new CatalogError('Cadastro indisponível. Confira o serviço de empresas e o pacote de dados.');

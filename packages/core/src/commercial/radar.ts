@@ -60,6 +60,7 @@ export async function importMarketRows(
   version: string,
   rows: ReturnType<typeof readMarket>,
   apply: boolean,
+  municipality?: string,
 ) {
   const args = [org, client, JSON.stringify(rows)];
   const candidates = `with data as (
@@ -82,10 +83,10 @@ export async function importMarketRows(
         `, saved as (
    insert into companies(organization_id,client_id,name,cnpj_root) select $1,$2,name,root from unique_rows
    on conflict(organization_id,client_id,cnpj_root) do update set name=companies.name returning id,cnpj_root
-  ) insert into radar_accounts(organization_id,client_id,company_id,segment,region,size_band,source,source_version,established)
-    select $1,$2,s.id,d.segment,d.region,d.size,$4,$5,d.date from saved s join unique_rows d on d.root=s.cnpj_root
+  ) insert into radar_accounts(organization_id,client_id,company_id,segment,region,size_band,source,source_version,established,market_municipality)
+    select $1,$2,s.id,d.segment,d.region,d.size,$4,$5,d.date,$6 from saved s join unique_rows d on d.root=s.cnpj_root
     on conflict(company_id) do nothing`,
-      [...args, source, version],
+      [...args, source, version, municipality ?? null],
     );
   }
   return {
@@ -104,7 +105,7 @@ export async function radar(org: string, client: string) {
     Sample & { eligible: boolean; name: string; events: Signal[]; [key: string]: any }
   >(
     `
- select r.company_id,c.name,c.cnpj_root,r.segment,r.region,r.size_band,r.source,r.source_version,r.established,
+ select r.company_id,c.name,c.cnpj_root,r.segment,r.region,r.size_band,r.source,r.source_version,r.established,r.market_municipality,
  (select t.id::text from threads t join leads l on t.lead_id=l.id where t.organization_id=$1 and t.client_id=$2 and l.company_id=c.id order by t.last_message_at desc nulls last,t.id desc limit 1) thread_id,
  r.site,r.keyword,r.checked_at,r.check_error,r.lead_id,r.valid_until,r.proof,r.offer,
  exists(select 1 from outreach_eligible where id=r.lead_id and company_id=r.company_id) eligible,
