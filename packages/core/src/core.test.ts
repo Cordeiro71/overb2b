@@ -1,0 +1,308 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  analyzeInboundEmail,
+  assertSafeWebhookUrl,
+  buildReplyHeaders,
+  buildReplySubject,
+  calculateAiCostMicros,
+  classifyMxHost,
+  computeJitterMs,
+  computeNextFollowUpDate,
+  decryptJson,
+  encryptJson,
+  generateMessageId,
+  getOverRoiConfig,
+  hashPassword,
+  isBlockedIpAddress,
+  isInsideSendWindow,
+  parseLeadsCsv,
+  renderColdEmail,
+  signSessionToken,
+  SsrfBlockedError,
+  triageInboundEmail,
+  verifyPassword,
+  verifySessionToken,
+  AUTOMATION_PRESETS,
+  buildPresetDefinition,
+  generateColdEmailCopy,
+  validateAutomationDefinition,
+  type AutomationDefinition,
+} from './index.js';
+
+test('AES-256-GCM credentials encryption round-trip and tamper rejection', () => {
+  const secret = { smtpHost: 'smtp.gmail.com', password: 'super-secret-app-password' };
+  const enc = encryptJson(secret);
+  assert.notEqual(enc.includes('super-secret'), true);
+  const dec = decryptJson<typeof secret>(enc);
+  assert.deepEqual(dec, secret);
+
+  const tampered = enc.slice(0, -4) + 'AAAA';
+  assert.throws(() => decryptJson(tampered));
+});
+
+test('scrypt password hash & verify', () => {
+  const hash = hashPassword('OverB2B#2026');
+  assert.equal(verifyPassword('OverB2B#2026', hash), true);
+  assert.equal(verifyPassword('wrong-password', hash), false);
+});
+
+test('JWT session sign & verify preserves OverRoi sub and sessionVersion', () => {
+  const token = signSessionToken({
+    userId: '1',
+    organizationId: '10',
+    email: 'admin@overb2b.com.br',
+    name: 'Lucas',
+    role: 'owner',
+    overroiSub: 'oid_usr_123',
+    sessionVersion: 3,
+  });
+  const verified = verifySessionToken(token);
+  assert.equal(verified?.organizationId, '10');
+  assert.equal(verified?.role, 'owner');
+  assert.equal(verified?.overroiSub, 'oid_usr_123');
+  assert.equal(verified?.sessionVersion, 3);
+  assert.equal(verifySessionToken(token + 'x'), null);
+});
+
+test('Spintax, fallback variables, and plain-text sanitization', () => {
+  const rendered = renderColdEmail(
+    '{Olá|Oi} {{first_name|tudo bem}} da {{company}}',
+    '<p>{Bom dia|Boa tarde} {{first_name}}!</p><img src="pixel.gif"/>',
+    { first_name: 'Rodrigo', company: 'Fintech Alpha' },
+    { plainTextOnly: true, randomFn: () => 0 },
+  );
+  assert.equal(rendered.subject, 'Olá Rodrigo da Fintech Alpha');
+  assert.equal(rendered.bodyText, 'Bom dia Rodrigo!');
+  assert.equal(rendered.bodyText.includes('<img'), false);
+});
+
+test('MX provider classification for ESP Matching', () => {
+  assert.equal(classifyMxHost('aspmx.l.google.com'), 'google');
+  assert.equal(classifyMxHost('acme-com.mail.protection.outlook.com'), 'microsoft');
+  assert.equal(classifyMxHost('mx.zoho.com'), 'zoho');
+  assert.equal(classifyMxHost('mx.a.locaweb.com.br'), 'other');
+  assert.equal(classifyMxHost(null), 'unknown');
+});
+
+test('Jitter and send window calculation', () => {
+  const cfg = {
+    minDelayMinutes: 4,
+    maxDelayMinutes: 13,
+    sendWindowStart: '08:30',
+    sendWindowEnd: '18:00',
+    timezone: 'America/Sao_Paulo',
+    sendDays: [1, 2, 3, 4, 5],
+  };
+
+  const ms = computeJitterMs(4, 13, () => 0.5);
+  assert.ok(ms >= 4 * 60_000 && ms <= 14 * 60_000);
+
+  // Wednesday 14:00 BRT (17:00 UTC) -> inside window
+  const wedAfternoon = new Date('2026-12-16T17:00:00Z');
+  assert.equal(isInsideSendWindow(wedAfternoon, cfg), true);
+
+  // Sunday 14:00 BRT -> outside window; next follow-up must land on Monday inside window
+  const sunday = new Date('2026-12-13T17:00:00Z');
+  assert.equal(isInsideSendWindow(sunday, cfg), false);
+  const nextValid = computeNextFollowUpDate(sunday, 0, cfg, () => 0.2);
+  assert.equal(isInsideSendWindow(nextValid, cfg), true);
+});
+
+test('Bounce & Out-of-Office analysis', () => {
+  const bounce = analyzeInboundEmail({
+    fromEmail: 'mailer-daemon@googlemail.com',
+    subject: 'Delivery Status Notification (Failure)',
+    bodyText: '550 5.1.1 The email account does not exist. Final-Recipient: rfc822; fake@acme.com.br',
+  });
+  assert.equal(bounce.isBounce, true);
+  assert.equal(bounce.isHardBounce, true);
+  assert.equal(bounce.failedRecipient, 'fake@acme.com.br');
+
+  const ooo = analyzeInboundEmail({
+    fromEmail: 'diretor@empresa.com.br',
+    subject: 'Resposta Automática: Férias',
+    bodyText: 'Estou de férias e retorno dia 20.',
+  });
+  assert.equal(ooo.isBounce, false);
+  assert.equal(ooo.isOutOfOffice, true);
+});
+
+test('RFC 5322 Threading headers', () => {
+  const msgId = generateMessageId('lucas@tryvertex.com');
+  assert.ok(msgId.startsWith('<') && msgId.endsWith('@tryvertex.com>'));
+  assert.equal(buildReplySubject('Proposta B2B'), 'Re: Proposta B2B');
+  assert.equal(buildReplySubject('Re: Proposta B2B'), 'Re: Proposta B2B');
+
+  const headers = buildReplyHeaders({
+    rootMessageId: '<root@tryvertex.com>',
+    lastMessageId: '<reply1@lead.com>',
+    referencesChain: ['<root@tryvertex.com>'],
+  });
+  assert.equal(headers.inReplyTo, '<reply1@lead.com>');
+  assert.deepEqual(headers.references, ['<root@tryvertex.com>', '<reply1@lead.com>']);
+});
+
+test('CSV parser handles semicolon BR Excel and deduplicates', () => {
+  const csv = [
+    'E-mail;Nome;Empresa;Cargo;Setor',
+    'ana@acme.com.br;Ana Paula;Acme;CTO;SaaS',
+    'ana@acme.com.br;Ana Duplicada;Acme;CTO;SaaS',
+    'invalido;Sem Email;X;Y;Z',
+    'joao@beta.com;João;Beta;Diretor;Indústria',
+  ].join('\r\n');
+
+  const res = parseLeadsCsv(csv);
+  assert.equal(res.valid.length, 2);
+  assert.equal(res.skipped, 2);
+  assert.equal(res.valid[0].firstName, 'Ana');
+  assert.equal(res.valid[0].lastName, 'Paula');
+  assert.equal(res.valid[0].customVars.setor, 'SaaS');
+});
+
+test('AI Triage heuristic fallback classifies hot lead & opt-out accurately', async () => {
+  const hot = await triageInboundEmail({
+    fromEmail: 'cto@cliente.com.br',
+    subject: 'Re: Infra cloud',
+    bodyText: 'Oi Lucas, tenho interesse sim! Podemos agendar uma reunião amanhã?',
+  });
+  assert.equal(hot.category, 'interested');
+  assert.equal(hot.engine, 'heuristic');
+  assert.ok(hot.suggestedReply && hot.suggestedReply.length > 20);
+
+  const optOut = await triageInboundEmail({
+    fromEmail: 'pessoa@empresa.com.br',
+    subject: 'Re: Contato',
+    bodyText: 'Por favor, pare de enviar e-mails e remover meu contato da lista.',
+  });
+  assert.equal(optOut.category, 'unsubscribe');
+});
+
+test('All B2B automation presets pass structural graph validation with zero issues', () => {
+  assert.equal(AUTOMATION_PRESETS.length, 4);
+  for (const preset of AUTOMATION_PRESETS) {
+    const def = buildPresetDefinition(preset.key);
+    const issues = validateAutomationDefinition(def);
+    assert.deepEqual(issues, [], `Preset ${preset.key} should have no structural issues`);
+  }
+});
+
+test('Automation graph validator catches infinite loop without wait and missing email copy', () => {
+  const broken: AutomationDefinition = {
+    version: 1,
+    nodes: [
+      {
+        id: 'trigger',
+        type: 'trigger',
+        position: { x: 0, y: 0 },
+        data: { trigger: { kind: 'manual_batch', mxFilter: 'all' }, entryPolicy: 'once' },
+      },
+      {
+        id: 'e1',
+        type: 'send_email',
+        position: { x: 0, y: 150 },
+        data: {
+          subject: '',
+          bodyText: '',
+          isReplyInThread: false,
+          plainTextOnly: true,
+          preferredMxGroup: 'auto',
+        },
+      },
+      {
+        id: 'c1',
+        type: 'condition',
+        position: { x: 0, y: 300 },
+        data: { condition: { kind: 'replied' } },
+      },
+      { id: 'end1', type: 'exit', position: { x: 200, y: 450 }, data: { outcome: 'end' } },
+    ],
+    edges: [
+      { id: 'trigger:next', from: 'trigger', to: 'e1', handle: 'next' },
+      { id: 'e1:next', from: 'e1', to: 'c1', handle: 'next' },
+      { id: 'c1:yes', from: 'c1', to: 'end1', handle: 'yes' },
+      { id: 'c1:no', from: 'c1', to: 'e1', handle: 'no' }, // Loop back without wait!
+    ],
+  };
+
+  const issues = validateAutomationDefinition(broken);
+  const codes = new Set(issues.map((i) => i.code));
+  assert.equal(codes.has('loop_without_wait'), true);
+  assert.equal(codes.has('email_subject'), true);
+  assert.equal(codes.has('email_body'), true);
+});
+
+test('AI cold email copywriter heuristic generates plain-text Spintax copy', async () => {
+  const copy = await generateColdEmailCopy({
+    offer: 'reduzir custo de nuvem em 30%',
+    targetAudience: 'CTOs de Fintechs',
+    stepKind: 'opening',
+  });
+  assert.equal(copy.engine, 'heuristic');
+  assert.ok(copy.subject.length > 5);
+  assert.ok(copy.bodyText.includes('{{first_name'));
+  assert.ok(copy.bodyText.includes('{'));
+});
+
+test('OverRoi Ecosystem flags default safely OFF/env', () => {
+  const cfg = getOverRoiConfig();
+  assert.equal(cfg.oidcEnabled, false);
+  assert.equal(cfg.aiKeysSource, 'env');
+  assert.equal(cfg.entitlementsEnabled, false);
+  assert.equal(cfg.appSwitcherEnabled, false);
+  assert.equal(cfg.backchannelLogoutEnabled, false);
+  assert.equal(cfg.productSlug, 'overb2b');
+});
+
+test('OpenRouter AI cost calculation handles exact usage.cost, BYOK upstream cost, and token table fallback', () => {
+  // Exact OpenRouter cost: US$ 0.0025 => 2500 micros
+  assert.equal(
+    calculateAiCostMicros('google/gemini-2.5-flash', 1000, 500, { cost: 0.0025 }),
+    2500,
+  );
+
+  // BYOK adds upstream_inference_cost: 0.0005 + 0.0030 = 0.0035 => 3500 micros
+  assert.equal(
+    calculateAiCostMicros('openai/gpt-4o-mini', 1000, 500, {
+      cost: 0.0005,
+      is_byok: true,
+      cost_details: { upstream_inference_cost: 0.003 },
+    }),
+    3500,
+  );
+
+  // Fallback token table when provider omits usage.cost
+  const est = calculateAiCostMicros('google/gemini-2.5-flash-lite', 10_000, 2_000);
+  // 10k * 0.1/1M = 0.001, 2k * 0.4/1M = 0.0008 => 0.0018 USD = 1800 micros
+  assert.equal(est, 1800);
+});
+
+test('SSRF webhook guard blocks private IPs, metadata endpoints, HTTP, and credentials', async () => {
+  for (const ip of [
+    '127.0.0.1',
+    '10.0.0.5',
+    '172.16.0.10',
+    '192.168.1.50',
+    '169.254.169.254',
+    '100.64.0.1',
+    '::1',
+    'fc00::1',
+    'fe80::1',
+    '::ffff:127.0.0.1',
+  ]) {
+    assert.equal(isBlockedIpAddress(ip), true, `Expected ${ip} to be blocked`);
+  }
+  assert.equal(isBlockedIpAddress('8.8.8.8'), false);
+  assert.equal(isBlockedIpAddress('1.1.1.1'), false);
+
+  for (const badUrl of [
+    'http://hooks.slack.com/services/123',
+    'https://127.0.0.1/hook',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://localhost/webhook',
+    'https://internal.service.local/hook',
+    'https://user:pass@hooks.slack.com/services/123',
+  ]) {
+    await assert.rejects(() => assertSafeWebhookUrl(badUrl), SsrfBlockedError);
+  }
+});

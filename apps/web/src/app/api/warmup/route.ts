@@ -1,0 +1,83 @@
+import { z } from 'zod';
+import { query } from '@overb2b/core';
+import { handleApiError, requireSession } from '@/lib/auth';
+
+const strategySchema = z.object({
+  warmupStrategy: z.enum(['native_pool', 'hybrid', 'external_only']),
+});
+
+export async function GET() {
+  try {
+    const session = await requireSession();
+
+    const [orgRes, mailboxesRes, logsRes, poolRes] = await Promise.all([
+      query<{ warmup_strategy: string }>(
+        `select warmup_strategy from organizations where id = $1`,
+        [session.organizationId],
+      ),
+      query(
+        `select
+           m.id, m.email, m.domain, m.provider, m.mx_group, m.status,
+           m.warmup_enabled, m.warmup_mode, m.warmup_started_at,
+           m.warmup_daily_target, m.warmup_ramp_per_day, m.warmup_sent_today,
+           m.warmup_score, m.is_seed_pool, m.dns_score, m.bounce_rate,
+           c.name as client_name,
+           greatest(1, extract(day from (now() - m.warmup_started_at))::int + 1) as warmup_days
+         from mailboxes m
+         left join clients c on c.id = m.client_id
+         where m.organization_id = $1
+         order by m.warmup_started_at desc`,
+        [session.organizationId],
+      ),
+      query(
+        `select wl.id, wl.subject, wl.status, wl.error_message, wl.created_at,
+                mf.email as from_email, mt.email as to_email
+         from warmup_logs wl
+         join mailboxes mf on mf.id = wl.from_mailbox_id
+         join mailboxes mt on mt.id = wl.to_mailbox_id
+         where wl.organization_id = $1
+         order by wl.created_at desc
+         limit 40`,
+        [session.organizationId],
+      ),
+      query<{ total_pool_mailboxes: string; unique_domains: string; seed_mailboxes: string }>(
+        `select
+           count(*)::text as total_pool_mailboxes,
+           count(distinct domain)::text as unique_domains,
+           count(*) filter (where is_seed_pool = true)::text as seed_mailboxes
+         from mailboxes
+         where warmup_enabled = true and warmup_mode = 'native' and status not in ('error', 'disabled')`,
+      ),
+    ]);
+
+    return Response.json({
+      strategy: orgRes.rows[0]?.warmup_strategy || 'hybrid',
+      mailboxes: mailboxesRes.rows,
+      logs: logsRes.rows,
+      networkPool: {
+        totalMailboxes: Number(poolRes.rows[0]?.total_pool_mailboxes || 0),
+        uniqueDomains: Number(poolRes.rows[0]?.unique_domains || 0),
+        seedMailboxes: Number(poolRes.rows[0]?.seed_mailboxes || 0),
+      },
+    });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}
+
+export async function PATCH(req: Request) {
+  try {
+    const session = await requireSession();
+    const body = strategySchema.parse(await req.json());
+    await query(
+      `update organizations set warmup_strategy = $2, updated_at = now() where id = $1`,
+      [session.organizationId, body.warmupStrategy],
+    );
+    return Response.json({ strategy: body.warmupStrategy });
+  } catch (err) {
+    if (err instanceof z.ZodError) {
+      return Response.json({ error: 'Estratégia inválida' }, { status: 400 });
+    }
+    return handleApiError(err);
+  }
+}

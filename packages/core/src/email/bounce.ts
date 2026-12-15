@@ -1,0 +1,116 @@
+/**
+ * Bounce & Out-of-Office (OOO) Detector
+ * Protects domain reputation by catching hard bounces early and stopping sequences accurately.
+ */
+
+export interface BounceAnalysis {
+  isBounce: boolean;
+  isHardBounce: boolean;
+  isOutOfOffice: boolean;
+  failedRecipient: string | null;
+  reason: string | null;
+}
+
+const BOUNCE_SENDERS = [
+  'mailer-daemon',
+  'postmaster',
+  'mail-daemon',
+  'delivery subsystem',
+  'mail delivery',
+];
+
+const HARD_BOUNCE_PATTERNS = [
+  /\b550[\s-]/i,
+  /\b551[\s-]/i,
+  /\b552[\s-]/i,
+  /\b553[\s-]/i,
+  /\b554[\s-]/i,
+  /\b5\.1\.1\b/i,
+  /\b5\.1\.2\b/i,
+  /address not found/i,
+  /user unknown/i,
+  /no such user/i,
+  /mailbox unavailable/i,
+  /recipient address rejected/i,
+  /does not exist/i,
+  /undeliverable/i,
+  /delivery status notification \(failure\)/i,
+  /endereço não encontrado/i,
+  /conta de e-mail inexistente/i,
+];
+
+const SOFT_BOUNCE_PATTERNS = [
+  /\b421[\s-]/i,
+  /\b450[\s-]/i,
+  /\b451[\s-]/i,
+  /\b452[\s-]/i,
+  /mailbox full/i,
+  /quota exceeded/i,
+  /temporarily deferred/i,
+  /caixa postal cheia/i,
+];
+
+const OOO_PATTERNS = [
+  /out of (the )?office/i,
+  /automatic reply/i,
+  /auto-?reply/i,
+  /resposta autom[aá]tica/i,
+  /aus[eê]ncia tempor[aá]ria/i,
+  /estou de f[eé]rias/i,
+  /em f[eé]rias/i,
+  /estarei ausente/i,
+  /fora do escrit[oó]rio/i,
+  /away from (my )?desk/i,
+  /on vacation/i,
+];
+
+export function analyzeInboundEmail(input: {
+  fromEmail: string;
+  subject: string;
+  bodyText: string;
+  headers?: Record<string, string | undefined>;
+}): BounceAnalysis {
+  const fromLower = input.fromEmail.toLowerCase();
+  const combined = `${input.subject}\n${input.bodyText}`;
+
+  const fromLooksBounce = BOUNCE_SENDERS.some((s) => fromLower.includes(s));
+  const matchesHard = HARD_BOUNCE_PATTERNS.some((rx) => rx.test(combined));
+  const matchesSoft = SOFT_BOUNCE_PATTERNS.some((rx) => rx.test(combined));
+
+  if (fromLooksBounce || matchesHard || matchesSoft) {
+    const recipientMatch =
+      combined.match(/Final-Recipient:\s*rfc822;\s*([^\s<>]+)/i) ||
+      combined.match(/Original-Recipient:\s*rfc822;\s*([^\s<>]+)/i) ||
+      combined.match(/(?:to|para)\s+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
+
+    return {
+      isBounce: true,
+      isHardBounce: matchesHard || (fromLooksBounce && !matchesSoft),
+      isOutOfOffice: false,
+      failedRecipient: recipientMatch?.[1]?.toLowerCase() ?? null,
+      reason: matchesHard ? 'hard_bounce' : 'soft_bounce',
+    };
+  }
+
+  const autoSubmitted = input.headers?.['auto-submitted']?.toLowerCase();
+  const isAutoHeader = Boolean(autoSubmitted && autoSubmitted !== 'no');
+  const matchesOoo = OOO_PATTERNS.some((rx) => rx.test(combined));
+
+  if (isAutoHeader || matchesOoo) {
+    return {
+      isBounce: false,
+      isHardBounce: false,
+      isOutOfOffice: true,
+      failedRecipient: null,
+      reason: 'out_of_office',
+    };
+  }
+
+  return {
+    isBounce: false,
+    isHardBounce: false,
+    isOutOfOffice: false,
+    failedRecipient: null,
+    reason: null,
+  };
+}

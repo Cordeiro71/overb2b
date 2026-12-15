@@ -1,0 +1,446 @@
+import { randomUUID } from 'node:crypto';
+import type { AiKey } from '@overroi/id-sdk';
+import { query } from '../db/pool.js';
+import { calculateAiCostMicros, type RawCompletionUsage } from './ai-cost.js';
+import { chargeOverRoiAiUsage, checkOverRoiAiAccess, getOverRoiIdClient } from './client.js';
+import { getOverRoiConfig, type OverRoiAiKeysSource } from './config.js';
+
+export type AiEngineSource = 'overroi_vault' | 'env_fallback' | 'heuristic';
+export type AiSlot = 'fast' | 'copy';
+export type AiUsageKind = 'triage' | 'draft' | 'copywriter';
+
+export interface AiCallContext {
+  organizationId?: string | null;
+  clientId?: string | null;
+  /** OverRoi ID `sub` of the paying account (client payer or organization owner). */
+  payerSub?: string | null;
+  /** OverRoi ID `sub` of the human operator/agency manager when acting for a client. */
+  actorSub?: string | null;
+  idempotencyKey?: string;
+}
+
+export interface ResolvedAiRoute {
+  source: 'overroi_vault' | 'env_fallback';
+  stale: boolean;
+  provider: string;
+  apiKey: string;
+  baseUrl: string;
+  keyId: string | null;
+  updatedAt: string | null;
+}
+
+export interface RoutedAiCompletionResult {
+  ok: boolean;
+  blocked?: boolean;
+  blockReason?: string;
+  text: string;
+  engine: AiEngineSource;
+  provider: string | null;
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  costUsdMicros: number;
+  chargedCredits: number | null;
+}
+
+const OPENAI_COMPATIBLE_PROVIDERS = [
+  'openrouter',
+  'openai',
+  'deepseek',
+  'groq',
+  'together',
+  'xai',
+  'mistral',
+];
+
+function isSafeAiBaseUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    if (u.protocol === 'https:') return true;
+    if (
+      u.protocol === 'http:' &&
+      process.env.NODE_ENV !== 'production' &&
+      (u.hostname === '127.0.0.1' || u.hostname === 'localhost')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function normalizeModelForProvider(provider: string, model: string): string {
+  const trimmed = model.trim();
+  if (provider === 'openrouter') return trimmed;
+  // Direct providers like OpenAI or DeepSeek expect bare model names without `provider/` prefix
+  const prefix = `${provider}/`;
+  if (trimmed.toLowerCase().startsWith(prefix)) {
+    return trimmed.slice(prefix.length);
+  }
+  return trimmed;
+}
+
+function pickBestVaultKey(keys: AiKey[], preferredProvider: string): AiKey | null {
+  const valid = keys.filter(
+    (k) =>
+      k.key &&
+      k.baseUrl &&
+      isSafeAiBaseUrl(k.baseUrl) &&
+      OPENAI_COMPATIBLE_PROVIDERS.includes(k.provider.toLowerCase()),
+  );
+  if (valid.length === 0) return null;
+
+  const exact = valid.find((k) => k.provider.toLowerCase() === preferredProvider.toLowerCase());
+  if (exact) return exact;
+
+  // Prefer OpenRouter next because it supports multi-vendor model slugs natively
+  const openrouter = valid.find((k) => k.provider.toLowerCase() === 'openrouter');
+  if (openrouter) return openrouter;
+
+  return valid[0];
+}
+
+/**
+ * Resolves the active AI provider credentials according to OverRoi Governance:
+ * 1. OverRoi ID Key Vault (`GET /api/v1/ai/keys`, with SDK in-memory TTL + stale cache) when `OVERB2B_OVERROI_AI_KEYS_SOURCE=id`.
+ * 2. Environment fallback (`OPENROUTER_API_KEY` / `OVERB2B_AI_API_KEY`).
+ * 3. `null` (caller falls back gracefully to deterministic PT-BR heuristics).
+ */
+export async function resolveAiRoute(): Promise<ResolvedAiRoute | null> {
+  const cfg = getOverRoiConfig();
+
+  if (cfg.aiKeysSource === 'id') {
+    const client = getOverRoiIdClient();
+    if (client) {
+      try {
+        const res = await client.getAiKeys();
+        const picked = pickBestVaultKey(res.keys, cfg.aiProvider);
+        if (picked) {
+          return {
+            source: 'overroi_vault',
+            stale: res.stale,
+            provider: picked.provider.toLowerCase(),
+            apiKey: picked.key,
+            baseUrl: picked.baseUrl.replace(/\/+$/, ''),
+            keyId: picked.keyId || null,
+            updatedAt: picked.updatedAt || null,
+          };
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.slice(0, 120) : 'vault_error';
+        console.warn(`[OverRoiAI] Cofre de chaves do OverRoi ID indisponível (${msg}); tentando reserva.`);
+      }
+    }
+  }
+
+  if (cfg.envFallbackApiKey && isSafeAiBaseUrl(cfg.envFallbackBaseUrl)) {
+    return {
+      source: 'env_fallback',
+      stale: false,
+      provider: cfg.aiProvider,
+      apiKey: cfg.envFallbackApiKey,
+      baseUrl: cfg.envFallbackBaseUrl,
+      keyId: null,
+      updatedAt: null,
+    };
+  }
+
+  return null;
+}
+
+export interface OverRoiAiStatusSummary {
+  configuredSource: OverRoiAiKeysSource;
+  activeEngine: AiEngineSource;
+  vaultReachable: boolean;
+  vaultStale: boolean;
+  activeProvider: string | null;
+  availableVaultProviders: string[];
+  keyId: string | null;
+  keyUpdatedAt: string | null;
+  modelFast: string;
+  modelCopy: string;
+  entitlementsEnabled: boolean;
+  oidcEnabled: boolean;
+  appSwitcherEnabled: boolean;
+  backchannelLogoutEnabled: boolean;
+  idUrl: string;
+  productSlug: string;
+}
+
+/**
+ * Returns non-sensitive operational telemetry about OverRoi ID AI routing for Settings UI.
+ * Never returns API keys, tokens, or secrets.
+ */
+export async function getOverRoiAiStatusSummary(): Promise<OverRoiAiStatusSummary> {
+  const cfg = getOverRoiConfig();
+  let vaultReachable = false;
+  let vaultStale = false;
+  let availableVaultProviders: string[] = [];
+  let activeRoute: ResolvedAiRoute | null = null;
+
+  if (cfg.aiKeysSource === 'id') {
+    const client = getOverRoiIdClient();
+    if (client) {
+      try {
+        const res = await client.getAiKeys();
+        vaultReachable = true;
+        vaultStale = res.stale;
+        availableVaultProviders = res.keys.map((k) => k.provider);
+        const picked = pickBestVaultKey(res.keys, cfg.aiProvider);
+        if (picked) {
+          activeRoute = {
+            source: 'overroi_vault',
+            stale: res.stale,
+            provider: picked.provider.toLowerCase(),
+            apiKey: '***redacted***',
+            baseUrl: picked.baseUrl,
+            keyId: picked.keyId || null,
+            updatedAt: picked.updatedAt || null,
+          };
+        }
+      } catch {
+        vaultReachable = false;
+      }
+    }
+  }
+
+  if (!activeRoute && cfg.envFallbackApiKey && isSafeAiBaseUrl(cfg.envFallbackBaseUrl)) {
+    activeRoute = {
+      source: 'env_fallback',
+      stale: false,
+      provider: cfg.aiProvider,
+      apiKey: '***redacted***',
+      baseUrl: cfg.envFallbackBaseUrl,
+      keyId: null,
+      updatedAt: null,
+    };
+  }
+
+  return {
+    configuredSource: cfg.aiKeysSource,
+    activeEngine: activeRoute ? activeRoute.source : 'heuristic',
+    vaultReachable,
+    vaultStale,
+    activeProvider: activeRoute?.provider ?? null,
+    availableVaultProviders,
+    keyId: activeRoute?.keyId ?? null,
+    keyUpdatedAt: activeRoute?.updatedAt ?? null,
+    modelFast: cfg.aiModelFast,
+    modelCopy: cfg.aiModelCopy,
+    entitlementsEnabled: cfg.entitlementsEnabled,
+    oidcEnabled: cfg.oidcEnabled,
+    appSwitcherEnabled: cfg.appSwitcherEnabled,
+    backchannelLogoutEnabled: cfg.backchannelLogoutEnabled,
+    idUrl: cfg.idUrl,
+    productSlug: cfg.productSlug,
+  };
+}
+
+/**
+ * Executes a routed AI chat completion through the OverRoi ID Key Vault (OpenRouter / OpenAI-compatible),
+ * verifies OverRoi ID credits before calling when entitlements are enabled, calculates exact USD micro cost,
+ * bills `chargeAi` on OverRoi ID, and records an audit ledger row in `ai_usage_logs`.
+ */
+export async function runRoutedAiCompletion(input: {
+  slot: AiSlot;
+  kind: AiUsageKind;
+  systemPrompt: string;
+  userPrompt: string;
+  jsonMode?: boolean;
+  temperature?: number;
+  maxTokens?: number;
+  context?: AiCallContext;
+}): Promise<RoutedAiCompletionResult> {
+  const cfg = getOverRoiConfig();
+  const ctx = input.context || {};
+
+  // 1. Entitlements / credit gate (only when OVERB2B_OVERROI_ENTITLEMENTS=on)
+  const access = await checkOverRoiAiAccess(ctx.payerSub, ctx.organizationId);
+  if (!access.allowed) {
+    return {
+      ok: false,
+      blocked: true,
+      blockReason: access.reason || 'Créditos de IA insuficientes no OverRoi ID.',
+      text: '',
+      engine: 'heuristic',
+      provider: null,
+      model: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsdMicros: 0,
+      chargedCredits: null,
+    };
+  }
+
+  // 2. Resolve key from OverRoi ID Key Vault (or env fallback)
+  const route = await resolveAiRoute();
+  if (!route) {
+    return {
+      ok: false,
+      text: '',
+      engine: 'heuristic',
+      provider: null,
+      model: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsdMicros: 0,
+      chargedCredits: null,
+    };
+  }
+
+  const rawModel = input.slot === 'fast' ? cfg.aiModelFast : cfg.aiModelCopy;
+  const model = normalizeModelForProvider(route.provider, rawModel);
+  const endpoint = `${route.baseUrl}/chat/completions`;
+  const isOpenRouter = route.baseUrl.toLowerCase().includes('openrouter.ai');
+
+  const body: Record<string, unknown> = {
+    model,
+    messages: [
+      { role: 'system', content: input.systemPrompt },
+      { role: 'user', content: input.userPrompt },
+    ],
+    temperature: input.temperature ?? (input.slot === 'fast' ? 0.1 : 0.65),
+    max_tokens: input.maxTokens ?? (input.slot === 'fast' ? 500 : 750),
+  };
+
+  if (input.jsonMode) {
+    body.response_format = { type: 'json_object' };
+  }
+  if (isOpenRouter) {
+    body.usage = { include: true };
+  }
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${route.apiKey}`,
+  };
+  if (isOpenRouter) {
+    headers['HTTP-Referer'] = cfg.appUrl;
+    headers['X-Title'] = 'OverB2B';
+  }
+
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(25_000),
+    });
+
+    if (!res.ok) {
+      console.warn(`[OverRoiAI] Provedor ${route.provider} retornou HTTP ${res.status} (${input.kind}).`);
+      return {
+        ok: false,
+        text: '',
+        engine: 'heuristic',
+        provider: route.provider,
+        model,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsdMicros: 0,
+        chargedCredits: null,
+      };
+    }
+
+    const payload = (await res.json()) as {
+      model?: string;
+      choices?: Array<{ message?: { content?: string | null } }>;
+      usage?: RawCompletionUsage;
+    };
+
+    const text = (payload.choices?.[0]?.message?.content || '').trim();
+    if (!text) {
+      return {
+        ok: false,
+        text: '',
+        engine: 'heuristic',
+        provider: route.provider,
+        model,
+        inputTokens: 0,
+        outputTokens: 0,
+        costUsdMicros: 0,
+        chargedCredits: null,
+      };
+    }
+
+    const actualModel = payload.model || model;
+    const inputTokens = Math.max(0, Number(payload.usage?.prompt_tokens) || 0);
+    const outputTokens = Math.max(0, Number(payload.usage?.completion_tokens) || 0);
+    const costUsdMicros = calculateAiCostMicros(actualModel, inputTokens, outputTokens, payload.usage);
+
+    // 3. Report real USD micro cost to OverRoi ID for credit deduction
+    const idempotencyKey = ctx.idempotencyKey || `overb2b:${input.kind}:${randomUUID()}`;
+    const effectivePayerSub = access.payerSub || ctx.payerSub || null;
+    let chargedCredits: number | null = null;
+
+    if (cfg.entitlementsEnabled && effectivePayerSub && costUsdMicros > 0) {
+      const charge = await chargeOverRoiAiUsage({
+        payerSub: effectivePayerSub,
+        actorSub: ctx.actorSub,
+        costUsdMicros,
+        model: actualModel,
+        kind: input.kind,
+        inputTokens,
+        outputTokens,
+        idempotencyKey,
+      });
+      chargedCredits = charge ? charge.chargedCredits : null;
+    }
+
+    // 4. Audit log in Postgres (best-effort)
+    if (ctx.organizationId) {
+      try {
+        await query(
+          `insert into ai_usage_logs (
+             organization_id, client_id, payer_sub, actor_sub, kind, provider, model, key_source,
+             input_tokens, output_tokens, cost_usd_micros, charged_credits, idempotency_key
+           ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          [
+            ctx.organizationId,
+            ctx.clientId ?? null,
+            effectivePayerSub,
+            ctx.actorSub ?? null,
+            input.kind,
+            route.provider,
+            actualModel,
+            route.source,
+            inputTokens,
+            outputTokens,
+            costUsdMicros,
+            chargedCredits,
+            idempotencyKey,
+          ],
+        );
+      } catch {
+        // Non-fatal: do not lose AI output if audit insert fails
+      }
+    }
+
+    return {
+      ok: true,
+      text,
+      engine: route.source,
+      provider: route.provider,
+      model: actualModel,
+      inputTokens,
+      outputTokens,
+      costUsdMicros,
+      chargedCredits,
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.slice(0, 120) : 'ai_fetch_error';
+    console.warn(`[OverRoiAI] Falha na chamada ao provedor ${route.provider} (${msg}).`);
+    return {
+      ok: false,
+      text: '',
+      engine: 'heuristic',
+      provider: route.provider,
+      model,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsdMicros: 0,
+      chargedCredits: null,
+    };
+  }
+}

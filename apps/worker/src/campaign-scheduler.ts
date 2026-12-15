@@ -1,0 +1,502 @@
+import {
+  buildReplyHeaders,
+  buildReplySubject,
+  computeJitterMs,
+  computeNextFollowUpDate,
+  decryptJson,
+  isInsideSendWindow,
+  mapMxProviderToGroup,
+  query,
+  renderColdEmail,
+  withTransaction,
+  type MailboxCredentials,
+  type MxProvider,
+} from '@overb2b/core';
+import { sendPlainTextEmail } from './smtp-sender.js';
+
+const WORKER_ID = `overb2b-worker-${process.pid}`;
+const WARMUP_MIN_DAYS = Number(process.env.WARMUP_MIN_DAYS_BEFORE_CAMPAIGN || 14);
+const MAX_BOUNCE_RATE = Number(process.env.MAX_BOUNCE_RATE_PERCENT || 2.0);
+
+interface DueCampaignLead {
+  campaign_lead_id: string;
+  campaign_id: string;
+  organization_id: string;
+  client_id: string;
+  lead_id: string;
+  assigned_mailbox_id: string | null;
+  current_step: number;
+  thread_root_message_id: string | null;
+  last_message_id: string | null;
+  references_chain: string[];
+  mx_routing_enabled: boolean;
+  plain_text_only: boolean;
+  min_delay_minutes: number;
+  max_delay_minutes: number;
+  send_window_start: string;
+  send_window_end: string;
+  timezone: string;
+  send_days: number[];
+  lead_email: string;
+  first_name: string | null;
+  last_name: string | null;
+  company: string | null;
+  role_title: string | null;
+  website: string | null;
+  custom_vars: Record<string, string>;
+  mx_provider: MxProvider;
+}
+
+interface CandidateMailbox {
+  id: string;
+  email: string;
+  display_name: string;
+  mx_group: 'google' | 'microsoft' | 'other';
+  credentials_enc: string;
+  daily_limit: number;
+  sent_today: number;
+  last_sent_at: string | null;
+}
+
+/**
+ * Resets daily counters at midnight UTC/local day boundary and promotes mailboxes
+ * that completed their warmup ramp-up period with healthy bounce rates.
+ */
+export async function runMailboxMaintenance(): Promise<void> {
+  // Reset sent_today / warmup_sent_today once per day when last_sent_at is from a previous UTC day
+  await query(`
+    update mailboxes
+    set sent_today = 0, warmup_sent_today = 0, updated_at = now()
+    where (sent_today > 0 or warmup_sent_today > 0)
+      and coalesce(last_sent_at, updated_at)::date < current_date
+  `);
+
+  // Auto-promote warming mailboxes to 'ready' once they pass minimum warmup days & DNS >= 75
+  await query(
+    `update mailboxes
+     set status = 'ready', updated_at = now()
+     where status = 'warming'
+       and warmup_started_at <= now() - ($1::int || ' days')::interval
+       and warmup_score >= 90
+       and bounce_rate < $2`,
+    [WARMUP_MIN_DAYS, MAX_BOUNCE_RATE],
+  );
+
+  // Circuit-breaker: auto-pause any mailbox whose bounce_rate exceeds threshold (with at least 20 sends)
+  await query(
+    `update mailboxes
+     set status = 'paused_bounce',
+         last_error = 'Pausa automática: taxa de bounce acima do limite de segurança (' || bounce_rate || '%)',
+         updated_at = now()
+     where status in ('ready', 'active')
+       and sent_total >= 20
+       and bounce_rate >= $1`,
+    [MAX_BOUNCE_RATE],
+  );
+}
+
+/**
+ * Picks the best available mailbox for a lead:
+ * 1. If lead already has an assigned mailbox (for follow-up step 2+), keep the SAME mailbox for thread integrity!
+ * 2. If MX Routing (ESP Matching) is enabled: prefer mailbox matching lead's MX group (Google->Google, Microsoft->Microsoft).
+ * 3. Enforce daily_limit and per-mailbox jitter cooldown since last_sent_at.
+ */
+async function selectMailboxForLead(
+  item: DueCampaignLead,
+  now: Date,
+): Promise<CandidateMailbox | null> {
+  const leadMxGroup = mapMxProviderToGroup(item.mx_provider);
+
+  if (item.assigned_mailbox_id) {
+    const res = await query<CandidateMailbox>(
+      `select id, email, display_name, mx_group, credentials_enc, daily_limit, sent_today, last_sent_at
+       from mailboxes
+       where id = $1
+         and status in ('ready', 'active')
+         and sent_today < daily_limit`,
+      [item.assigned_mailbox_id],
+    );
+    const mb = res.rows[0];
+    if (!mb) return null;
+    if (mb.last_sent_at) {
+      const elapsedMs = now.getTime() - new Date(mb.last_sent_at).getTime();
+      if (elapsedMs < item.min_delay_minutes * 60_000) return null;
+    }
+    return mb;
+  }
+
+  const poolRes = await query<CandidateMailbox>(
+    `select m.id, m.email, m.display_name, m.mx_group, m.credentials_enc, m.daily_limit, m.sent_today, m.last_sent_at
+     from mailboxes m
+     join campaign_mailboxes cm on cm.mailbox_id = m.id
+     where cm.campaign_id = $1
+       and m.status in ('ready', 'active')
+       and m.sent_today < m.daily_limit
+     order by
+       case when $2::boolean and m.mx_group = $3 then 0 else 1 end asc,
+       m.sent_today asc,
+       coalesce(m.last_sent_at, '1970-01-01'::timestamptz) asc`,
+    [item.campaign_id, item.mx_routing_enabled, leadMxGroup],
+  );
+
+  for (const mb of poolRes.rows) {
+    if (mb.last_sent_at) {
+      const elapsedMs = now.getTime() - new Date(mb.last_sent_at).getTime();
+      if (elapsedMs < item.min_delay_minutes * 60_000) {
+        continue;
+      }
+    }
+    return mb;
+  }
+
+  return null;
+}
+
+/**
+ * Claims up to `batchSize` due campaign_leads atomically using PostgreSQL `FOR UPDATE SKIP LOCKED`
+ * so multiple worker replicas in Dokploy never double-send the same email.
+ */
+export async function processDueCampaignSends(batchSize = 15): Promise<number> {
+  const now = new Date();
+
+  // Release any stale locks older than 5 minutes (crash recovery)
+  await query(`
+    update campaign_leads
+    set locked_at = null, locked_by = null
+    where locked_at is not null and locked_at < now() - interval '5 minutes'
+  `);
+
+  const claimed = await withTransaction(async (client) => {
+    const res = await client.query<DueCampaignLead>(
+      `with candidates as (
+         select cl.id
+         from campaign_leads cl
+         join campaigns c on c.id = cl.campaign_id
+         join organizations o on o.id = c.organization_id
+         join leads l on l.id = cl.lead_id
+         where cl.status in ('queued', 'in_progress')
+           and cl.next_send_at <= now()
+           and cl.locked_at is null
+           and c.status = 'active'
+           and coalesce(o.overroi_account_status, 'active') <> 'blocked'
+           and l.status = 'active'
+           and l.validation_status in ('valid', 'catch_all')
+           and not exists (
+             select 1 from suppression_list s
+             where s.organization_id = c.organization_id
+               and (s.client_id is null or s.client_id = c.client_id)
+               and lower(s.email) = lower(l.email)
+           )
+         order by cl.next_send_at asc
+         limit $1
+         for update of cl skip locked
+       )
+       update campaign_leads cl
+       set locked_at = now(), locked_by = $2
+       from candidates, campaigns c, leads l
+       where cl.id = candidates.id
+         and c.id = cl.campaign_id
+         and l.id = cl.lead_id
+       returning
+         cl.id as campaign_lead_id,
+         cl.campaign_id,
+         c.organization_id,
+         c.client_id,
+         cl.lead_id,
+         cl.assigned_mailbox_id,
+         cl.current_step,
+         cl.thread_root_message_id,
+         cl.last_message_id,
+         cl.references_chain,
+         c.mx_routing_enabled,
+         c.plain_text_only,
+         c.min_delay_minutes,
+         c.max_delay_minutes,
+         c.send_window_start,
+         c.send_window_end,
+         c.timezone,
+         c.send_days,
+         l.email as lead_email,
+         l.first_name,
+         l.last_name,
+         l.company,
+         l.role_title,
+         l.website,
+         l.custom_vars,
+         l.mx_provider`,
+      [batchSize, WORKER_ID],
+    );
+    return res.rows;
+  });
+
+  let sentCount = 0;
+
+  for (const item of claimed) {
+    try {
+      const scheduleConfig = {
+        minDelayMinutes: item.min_delay_minutes,
+        maxDelayMinutes: item.max_delay_minutes,
+        sendWindowStart: item.send_window_start,
+        sendWindowEnd: item.send_window_end,
+        timezone: item.timezone,
+        sendDays: item.send_days,
+      };
+
+      if (!isInsideSendWindow(now, scheduleConfig)) {
+        const nextAllowed = computeNextFollowUpDate(now, 0, scheduleConfig);
+        await query(
+          `update campaign_leads set locked_at = null, locked_by = null, next_send_at = $2 where id = $1`,
+          [item.campaign_lead_id, nextAllowed.toISOString()],
+        );
+        continue;
+      }
+
+      const stepRes = await query<{
+        step_order: number;
+        delay_days: number;
+        subject_template: string;
+        body_template: string;
+        is_reply_in_thread: boolean;
+      }>(
+        `select step_order, delay_days, subject_template, body_template, is_reply_in_thread
+         from campaign_steps
+         where campaign_id = $1 and step_order >= $2
+         order by step_order asc
+         limit 2`,
+        [item.campaign_id, item.current_step],
+      );
+
+      const currentStep = stepRes.rows[0];
+      const nextStep = stepRes.rows[1];
+
+      if (!currentStep) {
+        await query(
+          `update campaign_leads set status = 'completed', locked_at = null, locked_by = null, updated_at = now() where id = $1`,
+          [item.campaign_lead_id],
+        );
+        continue;
+      }
+
+      const mailbox = await selectMailboxForLead(item, now);
+      if (!mailbox) {
+        // Push back with small jitter until a mailbox is ready/under cap
+        const retryAt = new Date(
+          now.getTime() + computeJitterMs(item.min_delay_minutes, item.max_delay_minutes),
+        );
+        await query(
+          `update campaign_leads set locked_at = null, locked_by = null, next_send_at = $2 where id = $1`,
+          [item.campaign_lead_id, retryAt.toISOString()],
+        );
+        continue;
+      }
+
+      const credentials = decryptJson<MailboxCredentials>(mailbox.credentials_enc);
+
+      const vars: Record<string, string | null | undefined> = {
+        ...(item.custom_vars || {}),
+        email: item.lead_email,
+        first_name: item.first_name,
+        last_name: item.last_name,
+        nome: item.first_name,
+        company: item.company,
+        empresa: item.company,
+        role: item.role_title,
+        cargo: item.role_title,
+        website: item.website,
+        sender_name: mailbox.display_name,
+      };
+
+      const rendered = renderColdEmail(
+        currentStep.subject_template,
+        currentStep.body_template,
+        vars,
+        { plainTextOnly: item.plain_text_only },
+      );
+
+      const shouldThread =
+        currentStep.step_order > 1 &&
+        currentStep.is_reply_in_thread &&
+        Boolean(item.last_message_id);
+
+      const replyHeaders = shouldThread
+        ? buildReplyHeaders({
+            rootMessageId: item.thread_root_message_id,
+            lastMessageId: item.last_message_id,
+            referencesChain: item.references_chain || [],
+          })
+        : {};
+
+      const finalSubject = shouldThread
+        ? buildReplySubject(rendered.subject)
+        : rendered.subject;
+
+      const sendResult = await sendPlainTextEmail({
+        fromEmail: mailbox.email,
+        fromName: mailbox.display_name,
+        toEmail: item.lead_email,
+        subject: finalSubject,
+        bodyText: rendered.bodyText,
+        credentials,
+        inReplyTo: replyHeaders.inReplyTo,
+        references: replyHeaders.references,
+      });
+
+      const newRootId = item.thread_root_message_id || sendResult.messageId;
+      const newRefs = Array.from(
+        new Set([...(item.references_chain || []), newRootId, sendResult.messageId]),
+      );
+
+      await withTransaction(async (tx) => {
+        // 1. Update mailbox counters
+        await tx.query(
+          `update mailboxes
+           set sent_today = sent_today + 1,
+               sent_total = sent_total + 1,
+               status = 'active',
+               last_sent_at = now(),
+               last_error = null,
+               updated_at = now()
+           where id = $1`,
+          [mailbox.id],
+        );
+
+        // 2. Upsert Unibox thread & store outbound message
+        const existingThread = await tx.query<{ id: string }>(
+          `select id from threads
+           where organization_id = $1 and mailbox_id = $2 and root_message_id = $3
+           limit 1`,
+          [item.organization_id, mailbox.id, newRootId],
+        );
+
+        let threadId = existingThread.rows[0]?.id;
+        if (!threadId) {
+          const tRes = await tx.query<{ id: string }>(
+            `insert into threads (
+               organization_id, client_id, mailbox_id, lead_id, campaign_id,
+               contact_email, contact_name, subject, root_message_id, last_message_id, references_chain,
+               is_unread, last_message_at
+             ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, false, now())
+             returning id`,
+            [
+              item.organization_id,
+              item.client_id,
+              mailbox.id,
+              item.lead_id,
+              item.campaign_id,
+              item.lead_email,
+              [item.first_name, item.last_name].filter(Boolean).join(' ') || item.lead_email,
+              finalSubject,
+              newRootId,
+              sendResult.messageId,
+              newRefs,
+            ],
+          );
+          threadId = tRes.rows[0].id;
+        } else {
+          await tx.query(
+            `update threads
+             set last_message_id = $2, references_chain = $3, last_message_at = now(), updated_at = now()
+             where id = $1`,
+            [threadId, sendResult.messageId, newRefs],
+          );
+        }
+
+        await tx.query(
+          `insert into messages (
+             thread_id, organization_id, mailbox_id, direction, from_email, to_email,
+             subject, body_text, message_id, in_reply_to, sent_at
+           ) values ($1, $2, $3, 'outbound', $4, $5, $6, $7, $8, $9, now())`,
+          [
+            threadId,
+            item.organization_id,
+            mailbox.id,
+            mailbox.email,
+            item.lead_email,
+            finalSubject,
+            rendered.bodyText,
+            sendResult.messageId,
+            replyHeaders.inReplyTo ?? null,
+          ],
+        );
+
+        // 3. Advance campaign_lead state
+        if (nextStep) {
+          const nextSendAt = computeNextFollowUpDate(now, nextStep.delay_days, scheduleConfig);
+          await tx.query(
+            `update campaign_leads
+             set assigned_mailbox_id = $2,
+                 current_step = $3,
+                 status = 'in_progress',
+                 next_send_at = $4,
+                 last_sent_at = now(),
+                 thread_root_message_id = $5,
+                 last_message_id = $6,
+                 references_chain = $7,
+                 locked_at = null,
+                 locked_by = null,
+                 last_error = null,
+                 updated_at = now()
+             where id = $1`,
+            [
+              item.campaign_lead_id,
+              mailbox.id,
+              nextStep.step_order,
+              nextSendAt.toISOString(),
+              newRootId,
+              sendResult.messageId,
+              newRefs,
+            ],
+          );
+        } else {
+          await tx.query(
+            `update campaign_leads
+             set assigned_mailbox_id = $2,
+                 status = 'completed',
+                 last_sent_at = now(),
+                 thread_root_message_id = $3,
+                 last_message_id = $4,
+                 references_chain = $5,
+                 locked_at = null,
+                 locked_by = null,
+                 last_error = null,
+                 updated_at = now()
+             where id = $1`,
+            [
+              item.campaign_lead_id,
+              mailbox.id,
+              newRootId,
+              sendResult.messageId,
+              newRefs,
+            ],
+          );
+        }
+
+        // 4. Daily stats increment
+        await tx.query(
+          `insert into daily_stats (organization_id, client_id, mailbox_id, stat_date, emails_sent)
+           values ($1, $2, $3, current_date, 1)
+           on conflict (mailbox_id, stat_date)
+           do update set emails_sent = daily_stats.emails_sent + 1`,
+          [item.organization_id, item.client_id, mailbox.id],
+        );
+      });
+
+      sentCount += 1;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[Scheduler] Falha ao enviar para ${item.lead_email}:`, msg);
+      await query(
+        `update campaign_leads
+         set locked_at = null,
+             locked_by = null,
+             last_error = $2,
+             next_send_at = now() + interval '30 minutes',
+             updated_at = now()
+         where id = $1`,
+        [item.campaign_lead_id, msg.slice(0, 500)],
+      );
+    }
+  }
+
+  return sentCount;
+}

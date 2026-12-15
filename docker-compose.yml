@@ -1,0 +1,142 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-overb2b}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-overb2b_change_me_in_dokploy}
+      POSTGRES_DB: ${POSTGRES_DB:-overb2b}
+    volumes:
+      - overb2b_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-overb2b} -d ${POSTGRES_DB:-overb2b}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - overb2b_net
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - overb2b_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - overb2b_net
+
+  worker:
+    build:
+      context: .
+      dockerfile: apps/worker/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-overb2b}:${POSTGRES_PASSWORD:-overb2b_change_me_in_dokploy}@postgres:5432/${POSTGRES_DB:-overb2b}
+      REDIS_URL: redis://redis:6379
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      APP_SECRET: ${APP_SECRET:-troque-por-um-segredo-forte-em-producao}
+      CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      WORKER_PORT: 4000
+      SCHEDULER_INTERVAL_MS: ${SCHEDULER_INTERVAL_MS:-60000}
+      IMAP_SYNC_INTERVAL_MS: ${IMAP_SYNC_INTERVAL_MS:-180000}
+      WARMUP_INTERVAL_MS: ${WARMUP_INTERVAL_MS:-300000}
+      MAX_BOUNCE_RATE_PERCENT: ${MAX_BOUNCE_RATE_PERCENT:-2.0}
+      WARMUP_MIN_DAYS_BEFORE_CAMPAIGN: ${WARMUP_MIN_DAYS_BEFORE_CAMPAIGN:-14}
+      DRY_RUN_MODE: ${DRY_RUN_MODE:-false}
+      ALLOW_LOCAL_WEBHOOKS: ${ALLOW_LOCAL_WEBHOOKS:-false}
+      # Ecossistema OverRoi ID & Roteamento Central de IA (todas as flags desligadas por padrão)
+      OVERB2B_OVERROI_ID_ENABLED: ${OVERB2B_OVERROI_ID_ENABLED:-false}
+      OVERB2B_OVERROI_AI_KEYS_SOURCE: ${OVERB2B_OVERROI_AI_KEYS_SOURCE:-env}
+      OVERB2B_OVERROI_ENTITLEMENTS: ${OVERB2B_OVERROI_ENTITLEMENTS:-off}
+      OVERB2B_OVERROI_APP_SWITCHER_ENABLED: ${OVERB2B_OVERROI_APP_SWITCHER_ENABLED:-false}
+      OVERB2B_OVERROI_BACKCHANNEL_LOGOUT_ENABLED: ${OVERB2B_OVERROI_BACKCHANNEL_LOGOUT_ENABLED:-false}
+      OVERROI_ID_URL: ${OVERROI_ID_URL:-https://id.overroi.app}
+      OVERROI_ID_CLIENT_ID: ${OVERROI_ID_CLIENT_ID:-}
+      OVERROI_ID_CLIENT_SECRET: ${OVERROI_ID_CLIENT_SECRET:-}
+      OVERROI_ID_PRODUCT_SLUG: ${OVERROI_ID_PRODUCT_SLUG:-overb2b}
+      OVERROI_ID_REDIRECT_URI: ${OVERROI_ID_REDIRECT_URI:-}
+      OVERB2B_AI_PROVIDER: ${OVERB2B_AI_PROVIDER:-openrouter}
+      OVERB2B_AI_MODEL_FAST: ${OVERB2B_AI_MODEL_FAST:-google/gemini-2.5-flash-lite}
+      OVERB2B_AI_MODEL_COPY: ${OVERB2B_AI_MODEL_COPY:-google/gemini-2.5-flash}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OVERB2B_AI_BASE_URL: ${OVERB2B_AI_BASE_URL:-https://openrouter.ai/api/v1}
+    networks:
+      - overb2b_net
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-overb2b}:${POSTGRES_PASSWORD:-overb2b_change_me_in_dokploy}@postgres:5432/${POSTGRES_DB:-overb2b}
+      REDIS_URL: redis://redis:6379
+      WORKER_HEALTH_URL: http://worker:4000/health
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-${APP_URL:-http://localhost:3000}}
+      APP_SECRET: ${APP_SECRET:-troque-por-um-segredo-forte-em-producao}
+      CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      DRY_RUN_MODE: ${DRY_RUN_MODE:-false}
+      ALLOW_LOCAL_WEBHOOKS: ${ALLOW_LOCAL_WEBHOOKS:-false}
+      # Ecossistema OverRoi ID & Roteamento Central de IA (espelhado com o worker)
+      OVERB2B_OVERROI_ID_ENABLED: ${OVERB2B_OVERROI_ID_ENABLED:-false}
+      OVERB2B_OVERROI_AI_KEYS_SOURCE: ${OVERB2B_OVERROI_AI_KEYS_SOURCE:-env}
+      OVERB2B_OVERROI_ENTITLEMENTS: ${OVERB2B_OVERROI_ENTITLEMENTS:-off}
+      OVERB2B_OVERROI_APP_SWITCHER_ENABLED: ${OVERB2B_OVERROI_APP_SWITCHER_ENABLED:-false}
+      OVERB2B_OVERROI_BACKCHANNEL_LOGOUT_ENABLED: ${OVERB2B_OVERROI_BACKCHANNEL_LOGOUT_ENABLED:-false}
+      OVERROI_ID_URL: ${OVERROI_ID_URL:-https://id.overroi.app}
+      OVERROI_ID_CLIENT_ID: ${OVERROI_ID_CLIENT_ID:-}
+      OVERROI_ID_CLIENT_SECRET: ${OVERROI_ID_CLIENT_SECRET:-}
+      OVERROI_ID_PRODUCT_SLUG: ${OVERROI_ID_PRODUCT_SLUG:-overb2b}
+      OVERROI_ID_REDIRECT_URI: ${OVERROI_ID_REDIRECT_URI:-}
+      OVERB2B_AI_PROVIDER: ${OVERB2B_AI_PROVIDER:-openrouter}
+      OVERB2B_AI_MODEL_FAST: ${OVERB2B_AI_MODEL_FAST:-google/gemini-2.5-flash-lite}
+      OVERB2B_AI_MODEL_COPY: ${OVERB2B_AI_MODEL_COPY:-google/gemini-2.5-flash}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OVERB2B_AI_BASE_URL: ${OVERB2B_AI_BASE_URL:-https://openrouter.ai/api/v1}
+      # Provedores opcionais de infraestrutura de e-mail
+      MILLIONVERIFIER_API_KEY: ${MILLIONVERIFIER_API_KEY:-}
+      REOON_API_KEY: ${REOON_API_KEY:-}
+      ZAPMAIL_API_KEY: ${ZAPMAIL_API_KEY:-}
+      MAILDOSO_API_KEY: ${MAILDOSO_API_KEY:-}
+      INSTANTLY_API_KEY: ${INSTANTLY_API_KEY:-}
+    networks:
+      - overb2b_net
+
+  # Servidor SMTP local opcional para testes sem disparar para a internet:
+  # docker compose --profile dev up -d
+  mailpit:
+    image: axllent/mailpit:latest
+    profiles: ["dev"]
+    ports:
+      - "8025:8025"
+      - "1025:1025"
+    networks:
+      - overb2b_net
+
+volumes:
+  overb2b_pgdata:
+  overb2b_redisdata:
+
+networks:
+  overb2b_net:
+    driver: bridge
