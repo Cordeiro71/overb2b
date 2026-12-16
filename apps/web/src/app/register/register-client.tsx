@@ -35,7 +35,6 @@ export function RegisterClient({ oidcEnabled, oidcConfigured }: RegisterClientPr
         return;
       }
       router.push('/dashboard');
-      router.refresh();
     } catch {
       setError('Erro de conexão com o servidor.');
     } finally {
@@ -83,8 +82,8 @@ export function RegisterClient({ oidcEnabled, oidcConfigured }: RegisterClientPr
         type="password"
         name="password"
         autoComplete="new-password"
-        minLength={6}
-        placeholder="Mínimo de 6 caracteres"
+        minLength={8}
+        placeholder="Mínimo de 8 caracteres"
         value={password}
         onChange={setPassword}
       />

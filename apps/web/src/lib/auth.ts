@@ -68,11 +68,28 @@ export async function getVerifiedSession(): Promise<SessionPayload | null> {
   };
 }
 
+/** An error whose message was written for the person using the app. */
+export class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+  }
+}
+
 export async function requireSession(): Promise<SessionPayload> {
   const session = await getVerifiedSession();
   if (!session) {
     throw new Error('UNAUTHORIZED');
   }
+  return session;
+}
+
+/** Structure, credentials, spending and sending belong to administrators. Members work the conversations. */
+export async function requireAdmin(): Promise<SessionPayload> {
+  const session = await requireSession();
+  if (session.role === 'member') throw new HttpError('Esta ação exige acesso de administrador.', 403);
   return session;
 }
 
@@ -113,9 +130,7 @@ export async function resolveAiCallContext(
   };
 }
 
-export async function setSessionCookie(
-  payload: Omit<SessionPayload, 'exp'>,
-): Promise<void> {
+export async function setSessionCookie(payload: Omit<SessionPayload, 'exp'>): Promise<void> {
   const token = signSessionToken({
     ...payload,
     sessionVersion: payload.sessionVersion ?? 1,
@@ -140,7 +155,12 @@ export function handleApiError(err: unknown): Response {
   if (err instanceof Error && err.message === 'UNAUTHORIZED') {
     return Response.json({ error: 'Sessão expirada ou não autenticada.' }, { status: 401 });
   }
+  if (err instanceof HttpError) return Response.json({ error: err.message }, { status: err.status });
+  // Identifiers arrive as text. Postgres rejects the malformed ones.
+  const code = (err as { code?: string } | null)?.code;
+  if (code === '22P02' || code === '22003')
+    return Response.json({ error: 'Identificador inválido.' }, { status: 400 });
   console.error('[OverB2B API Error]', err);
-  const message = err instanceof Error ? err.message : 'Erro interno do servidor.';
-  return Response.json({ error: message }, { status: 500 });
+  // Database and provider messages stay in the log.
+  return Response.json({ error: 'Não foi possível concluir. Tente novamente.' }, { status: 500 });
 }

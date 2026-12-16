@@ -1,7 +1,8 @@
 'use client';
 import { CampaignNav } from '@/components/SectionNav';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useData } from '@/lib/data';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Copy, Pause, Play, Plus, Trash2, Workflow } from 'lucide-react';
@@ -30,8 +31,11 @@ interface AutomationListItem {
 export default function AutomationsPage() {
   const router = useRouter();
   const { clients, selectedClientId } = useClientScope();
-  const [items, setItems] = useState<AutomationListItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, reload: load } = useData<{ automations: AutomationListItem[] }>(
+    '/api/automations' + (selectedClientId ? '?clientId=' + selectedClientId : ''),
+  );
+  const items = data?.automations || [];
+  const loading = !data;
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedPreset, setSelectedPreset] = useState<PresetKey | null>(null);
@@ -39,22 +43,6 @@ export default function AutomationsPage() {
   const [newClientId, setNewClientId] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const qs = selectedClientId ? `?clientId=${selectedClientId}` : '';
-      const res = await fetch(`/api/automations${qs}`);
-      const data = (await res.json()) as { automations: AutomationListItem[] };
-      setItems(data.automations || []);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedClientId]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

@@ -7,7 +7,7 @@ import {
   provisionZapmailMailboxes,
   query,
 } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin } from '@/lib/auth';
 import { getOrgSettings } from '@/lib/org-settings';
 
 const provisionSchema = z.object({
@@ -22,7 +22,7 @@ const provisionSchema = z.object({
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const body = provisionSchema.parse(await req.json());
     if (body.clientId && !(await query(
       'select 1 from clients where id=$1 and organization_id=$2',

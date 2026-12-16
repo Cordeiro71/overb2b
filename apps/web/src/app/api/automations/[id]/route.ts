@@ -6,7 +6,7 @@ import {
   validateAutomationDefinition,
   withTransaction,
 } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
 
 const updateAutomationSchema = z.object({
   name: z.string().min(1).max(200).optional(),
@@ -102,6 +102,8 @@ export async function PATCH(
     if (!existing) {
       return Response.json({ error: 'Fluxo não encontrado.' }, { status: 404 });
     }
+    if (existing.status === 'active' && session.role === 'member')
+      return Response.json({ error: 'Alterar um fluxo ativo exige acesso de administrador.' }, { status: 403 });
 
     if (body.definition && existing.status === 'active') {
       const issues = validateAutomationDefinition(body.definition);
@@ -192,7 +194,7 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const { id } = await context.params;
     const res = await query(
       `delete from automations where id = $1 and organization_id = $2 returning id`,

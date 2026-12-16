@@ -4,7 +4,7 @@
 
 ## Piloto comercial V2
 
-Consulte o [mapa de navegação e ativação de campanhas](docs/organizacao-v2.md), a [fundação](docs/fundacao-v2.md), a [recuperação dos últimos 90 dias](docs/recuperacao-v2.md) e o [guia de Radar, metas, resultados e conexões](docs/comercial-v2.md).
+Veja o que mudou na [revisão de entrega, acesso e desempenho](docs/revisao-2026-12.md). Consulte o [mapa de navegação e ativação de campanhas](docs/organizacao-v2.md), a [fundação](docs/fundacao-v2.md), a [recuperação dos últimos 90 dias](docs/recuperacao-v2.md) e o [guia de Radar, metas, resultados e conexões](docs/comercial-v2.md).
 
 ## Recursos incluídos
 
@@ -20,9 +20,9 @@ Consulte o [mapa de navegação e ativação de campanhas](docs/organizacao-v2.m
   - Fila durável em PostgreSQL com `FOR UPDATE SKIP LOCKED` + BullMQ/Redis.
   - Envio em **plain-text puro** (sem pixel de abertura/rastreamento), **Spintax aninhado** (`{Olá|Oi}`), variáveis `{{first_name|tudo bem}}`, **jitter aleatório** e **threading RFC 5322** preservado.
 - **MX Routing Automático (ESP Matching):** detecta o registro DNS **MX** de cada lead no upload do CSV e roteia Google → Google e Microsoft → Microsoft.
-- **Auditoria DNS & Trava de Bounce:** checagem real de **SPF, DKIM, DMARC e MX** com nota 0–100 + pausa automática da caixa se a taxa de bounce atingir 2%.
+- **Auditoria DNS & Trava de Bounce:** checagem real de **SPF, DKIM, DMARC e MX** com nota 0–100 + pausa automática da caixa com 3 devoluções ou mais e taxa a partir de 2% desde a última reativação.
 - **Sincronização IMAP + Unibox com IA Roteada:**
-  - Para sequências e acorda fluxos automaticamente quando o lead (ou alguém do mesmo domínio) responde.
+  - Para sequências e acorda fluxos automaticamente quando o lead (ou alguém do mesmo domínio corporativo) responde. Respostas de colegas entram na mesma conversa.
   - Triagem e rascunhos em PT-BR roteados via OverRoi ID + alerta seguro via Webhook HTTPS para leads quentes.
 - **Warmup Nativo & Híbrido + Provisionamento:** pool nativo cross-domain com ramp-up de 14 dias e resgate de spam via IMAP + ponte opcional Instantly API v2 + adaptadores **Zapmail**, **Maildoso**, **MillionVerifier** e **Reoon**.
 

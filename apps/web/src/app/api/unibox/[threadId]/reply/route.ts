@@ -41,9 +41,13 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
         mailbox_email: string;
         display_name: string;
         credentials_enc: string;
+        archived_at: Date | null;
+        reply_to: string | null;
       }>(
         `select t.id,t.client_id, t.mailbox_id, t.contact_email, t.subject, t.root_message_id, coalesce((select message_id from conversation_messages where thread_id=t.id order by sent_at desc limit 1),t.last_message_id) last_message_id, t.references_chain,
-              m.email as mailbox_email, m.display_name, m.credentials_enc
+              m.email as mailbox_email, m.display_name, m.credentials_enc, m.archived_at,
+              (select lower(from_email) from messages where thread_id=t.id and direction='inbound' and not is_bounce
+               order by sent_at desc,id desc limit 1) as reply_to
        from threads t
        join mailboxes m on m.id = t.mailbox_id and m.organization_id=t.organization_id
          and (m.client_id is null or m.client_id=t.client_id)
@@ -58,6 +62,28 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
       if (!thread) {
         return Response.json({ error: 'Conversa indisponível ou contato bloqueado.' }, { status: 404 });
       }
+      if (thread.archived_at)
+        return Response.json(
+          {
+            error:
+              'A caixa ' +
+              thread.mailbox_email +
+              ' foi removida. Conecte-a de novo em Envio para responder.',
+          },
+          { status: 409 },
+        );
+      // Answer whoever wrote last. It can be a colleague of the original contact.
+      const recipient = thread.reply_to || thread.contact_email;
+      if (
+        recipient !== thread.contact_email.toLowerCase() &&
+        (
+          await tx.query(
+            'select 1 from suppression_list where organization_id=$1 and (client_id is null or client_id=$2) and lower(email)=$3',
+            [session.organizationId, thread.client_id, recipient],
+          )
+        ).rowCount
+      )
+        return Response.json({ error: 'O contato ' + recipient + ' está bloqueado.' }, { status: 409 });
 
       const item = body.recoveryKey
         ? (await todayQueue(session.organizationId, thread.client_id, tx, threadId)).find(
@@ -110,16 +136,35 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
           ],
         );
       }
-      return { item, thread, headers, credentials, cleanText, replySubject, messageId, requestKey };
+      return {
+        item,
+        thread,
+        recipient,
+        headers,
+        credentials,
+        cleanText,
+        replySubject,
+        messageId,
+        requestKey,
+      };
     });
     if (prepared instanceof Response) return prepared;
-    const { item, thread, headers, credentials, cleanText, replySubject, messageId, requestKey } =
-      prepared;
+    const {
+      item,
+      thread,
+      recipient,
+      headers,
+      credentials,
+      cleanText,
+      replySubject,
+      messageId,
+      requestKey,
+    } = prepared;
     const sendRes = await sendUniboxReplyEmail({
       messageId,
       fromEmail: thread.mailbox_email,
       fromName: thread.display_name,
-      toEmail: thread.contact_email,
+      toEmail: recipient,
       subject: replySubject,
       bodyText: cleanText,
       credentials,
@@ -141,7 +186,7 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
           session.organizationId,
           thread.mailbox_id,
           thread.mailbox_email,
-          thread.contact_email,
+          recipient,
           replySubject,
           cleanText,
           sendRes.messageId,

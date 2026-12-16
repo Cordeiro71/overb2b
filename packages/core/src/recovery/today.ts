@@ -147,11 +147,16 @@ export async function todayQueue(
       },
     ];
   });
+  // A request that just arrived comes first. After that, promises by date and requests from newest to oldest.
+  const request = (i: { reason: Reason }) => i.reason === 'proposal' || i.reason === 'interest';
+  const fresh = (i: { reason: Reason; due: string }) =>
+    request(i) && now.getTime() - Date.parse(i.due) <= 48 * 3600000;
   return items.sort(
     (a, b) =>
       Number(a.review) - Number(b.review) ||
+      Number(fresh(b)) - Number(fresh(a)) ||
       priority[a.reason] - priority[b.reason] ||
-      a.due.localeCompare(b.due) ||
+      (request(a) ? b.due.localeCompare(a.due) : a.due.localeCompare(b.due)) ||
       a.id.localeCompare(b.id),
   );
 }

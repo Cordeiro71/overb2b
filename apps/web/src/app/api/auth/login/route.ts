@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { query, verifyPassword } from '@overb2b/core';
+import { clearAttempts, limitAccess } from '@/lib/access';
 import { ensureDbReady, handleApiError, setSessionCookie } from '@/lib/auth';
 
 const loginSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(1),
+  password: z.string().min(1).max(200),
 });
 
 export async function POST(req: Request) {
@@ -12,6 +13,8 @@ export async function POST(req: Request) {
     await ensureDbReady();
     const body = loginSchema.parse(await req.json());
     const email = body.email.trim().toLowerCase();
+    const blocked = await limitAccess(req, 'login', email);
+    if (blocked) return blocked;
 
     const res = await query<{
       id: string;
@@ -35,9 +38,11 @@ export async function POST(req: Request) {
     );
 
     const user = res.rows[0];
-    if (!user || !user.is_active || !verifyPassword(body.password, user.password_hash)) {
+    const valid = await verifyPassword(body.password, user?.password_hash);
+    if (!valid || !user?.is_active) {
       return Response.json({ error: 'E-mail ou senha inválidos.' }, { status: 401 });
     }
+    await clearAttempts(req, 'login', email);
 
     await query(`update users set last_login_at = now() where id = $1`, [user.id]);
 

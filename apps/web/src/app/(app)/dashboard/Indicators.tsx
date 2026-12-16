@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { sources, useData } from '@/lib/data';
 import Link from 'next/link';
 import { ArrowUpRight, Plus } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
@@ -174,34 +175,13 @@ function Volume({ points }: { points: DashboardData['chart'] }) {
 
 export default function DashboardPage({ sending, days }: { sending: boolean; days: number }) {
   const { selectedClientId } = useClientScope();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [error, setError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setData(null);
-    setError(false);
-    const qs = `?days=${days}&clientId=${selectedClientId}`;
-    fetch(`/api/dashboard${qs}`, { signal: controller.signal })
-      .then((r) => {
-        if (!r.ok) throw new Error();
-        return r.json();
-      })
-      .then((d) => {
-        if (!controller.signal.aborted) setData(d);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(true);
-      });
-    return () => controller.abort();
-  }, [selectedClientId, attempt, days]);
+  const { data, error, reload } = useData<DashboardData>(sources.dashboard(selectedClientId, days));
 
   if (error)
     return (
       <div role="alert">
         Não foi possível carregar os indicadores.{' '}
-        <button className="underline" onClick={() => setAttempt((a) => a + 1)}>
+        <button className="underline" onClick={reload}>
           Tentar de novo
         </button>
       </div>

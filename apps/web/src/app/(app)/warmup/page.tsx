@@ -1,7 +1,8 @@
 'use client';
 import { SendingNav } from '@/components/SectionNav';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { send, useData } from '@/lib/data';
 import { ShieldCheck } from 'lucide-react';
 import { Badge, Metric, MailboxStatusBadge } from '@/components/ui';
 
@@ -24,7 +25,7 @@ interface WarmupData {
     warmup_days: number;
     warmup_daily_target: number;
     warmup_sent_today: number;
-    warmup_score: string;
+    warmup_score: string | null;
     is_seed_pool: boolean;
     dns_score: number;
     client_name: string | null;
@@ -41,21 +42,12 @@ interface WarmupData {
 }
 
 export default function WarmupPage() {
-  const [data, setData] = useState<WarmupData | null>(null);
+  const { data, error, reload: load } = useData<WarmupData>('/api/warmup', { every: 60_000 });
   const [saving, setSaving] = useState(false);
-
-  async function load() {
-    const res = await fetch('/api/warmup');
-    const json = (await res.json()) as WarmupData;
-    setData(json);
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
 
   async function updateStrategy(strategy: WarmupData['strategy']) {
     if (
+      !data ||
       !data ||
       strategy === data.strategy ||
       !window.confirm(
@@ -82,14 +74,18 @@ export default function WarmupPage() {
   }
 
   async function toggleMailboxWarmup(id: string, current: boolean) {
-    await fetch(`/api/mailboxes/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ warmupEnabled: !current }),
-    });
+    await send(`/api/mailboxes/${id}`, 'PATCH', { warmupEnabled: !current }).catch((e: Error) =>
+      window.alert(e.message),
+    );
     await load();
   }
 
+  if (!data && error)
+    return (
+      <button className="text-sm text-danger" onClick={load}>
+        {error}
+      </button>
+    );
   if (!data) {
     return <div className="h-48 animate-pulse bg-line" />;
   }
@@ -177,7 +173,7 @@ export default function WarmupPage() {
                 <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Curva (14 dias)</th>
                 <th className="px-4 py-3">Hoje / Meta</th>
-                <th className="px-4 py-3">Score</th>
+                <th className="px-4 py-3">Entrada em 14 dias</th>
                 <th className="px-5 py-3 text-right">Warmup</th>
               </tr>
             </thead>
@@ -213,14 +209,26 @@ export default function WarmupPage() {
                     >
                       {m.warmup_sent_today} / {m.warmup_daily_target}
                     </td>
-                    <td data-label="Score" className="px-4 py-3.5">
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-accent">
-                        <ShieldCheck className="h-3.5 w-3.5" /> {m.warmup_score}%
-                      </span>
+                    <td data-label="Entrada em 14 dias" className="px-4 py-3.5">
+                      {m.warmup_score === null ? (
+                        <span className="text-xs text-muted">Em medição</span>
+                      ) : (
+                        <span
+                          title="Mensagens de aquecimento que chegaram à caixa de entrada"
+                          className={
+                            'inline-flex items-center gap-1 text-xs font-bold ' +
+                            (Number(m.warmup_score) >= 90 ? 'text-accent' : 'text-warning')
+                          }
+                        >
+                          <ShieldCheck className="h-3.5 w-3.5" />{' '}
+                          {Number(m.warmup_score).toLocaleString('pt-BR', { maximumFractionDigits: 0 })}%
+                        </span>
+                      )}
                     </td>
                     <td data-label="Warmup" className="px-5 py-3.5 text-right">
                       <button
                         disabled={
+                          !data.canManage ||
                           m.warmup_mode === 'off' ||
                           (data.strategy === 'external_only' && m.warmup_mode === 'native')
                         }
@@ -281,7 +289,13 @@ export default function WarmupPage() {
                           : 'info'
                     }
                   >
-                    {l.status === 'failed' ? 'Falhou' : l.status}
+                    {{
+                      failed: 'Falhou',
+                      sent: 'Enviada',
+                      delivered: 'Chegou à entrada',
+                      replied: 'Respondida',
+                      rescued_from_spam: 'Retirada do spam',
+                    }[l.status] || l.status}
                   </Badge>
                   {l.error_message && <span className="text-danger break-words">{l.error_message}</span>}
                   <span className="text-muted">{new Date(l.created_at).toLocaleTimeString('pt-BR')}</span>

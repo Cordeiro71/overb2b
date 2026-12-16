@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import { assertSafeWebhookUrl, query, SsrfBlockedError } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
+import { insecureDefaults } from '@/lib/access';
 import { getOrgSettings, maskSecret, updateOrgSettings } from '@/lib/org-settings';
 
 const updateSettingsSchema = z.object({
   organizationName: z.string().min(2).optional(),
-  plan: z.enum(['agency_starter', 'saas_growth', 'saas_scale', 'enterprise']).optional(),
   warmupStrategy: z.enum(['native_pool', 'hybrid', 'external_only']).optional(),
   millionVerifierApiKey: z.string().optional(),
   reoonApiKey: z.string().optional(),
@@ -27,6 +27,9 @@ export async function GET() {
     ]);
 
     return Response.json({
+      canManage: session.role !== 'member',
+      // Only who can fix it needs to know.
+      insecure: session.role === 'member' ? [] : insecureDefaults(),
       organization: orgRes.rows[0],
       integrations: {
         millionVerifierConfigured: Boolean(
@@ -51,7 +54,7 @@ export async function GET() {
 
 export async function PATCH(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const body = updateSettingsSchema.parse(await req.json());
 
     let safeWebhookUrl: string | undefined = undefined;
@@ -60,20 +63,14 @@ export async function PATCH(req: Request) {
       safeWebhookUrl = trimmed ? await assertSafeWebhookUrl(trimmed) : '';
     }
 
-    if (body.organizationName || body.plan || body.warmupStrategy) {
+    if (body.organizationName || body.warmupStrategy) {
       await query(
         `update organizations
          set name = coalesce($2, name),
-             plan = coalesce($3, plan),
-             warmup_strategy = coalesce($4, warmup_strategy),
+             warmup_strategy = coalesce($3, warmup_strategy),
              updated_at = now()
          where id = $1`,
-        [
-          session.organizationId,
-          body.organizationName?.trim() ?? null,
-          body.plan ?? null,
-          body.warmupStrategy ?? null,
-        ],
+        [session.organizationId, body.organizationName?.trim() ?? null, body.warmupStrategy ?? null],
       );
     }
 
@@ -92,7 +89,10 @@ export async function PATCH(req: Request) {
       return Response.json({ error: err.message }, { status: 400 });
     }
     if (err instanceof z.ZodError) {
-      return Response.json({ error: err.errors[0]?.message || 'Configurações inválidas' }, { status: 400 });
+      return Response.json(
+        { error: err.errors[0]?.message || 'Configurações inválidas' },
+        { status: 400 },
+      );
     }
     return handleApiError(err);
   }

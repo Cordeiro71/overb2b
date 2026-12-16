@@ -1,4 +1,6 @@
+import { hostname } from 'node:os';
 import { reserveDispatch } from './dispatch.js';
+import { settleFailure } from './delivery.js';
 import {
   assertSafeWebhookUrl,
   buildReplyHeaders,
@@ -23,7 +25,7 @@ import {
 } from '@overb2b/core';
 import { sendPlainTextEmail } from './smtp-sender.js';
 
-const WORKER_ID = `overb2b-auto-${process.pid}`;
+const WORKER_ID = `overb2b-auto-${hostname()}-${process.pid}`;
 
 interface DueAutomationRun {
   run_id: string;
@@ -311,6 +313,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
   let processedRuns = 0;
 
   for (const run of claimed) {
+    let reserved: { key: string; mailboxId: string } | undefined;
     try {
       const def = run.definition;
       let currNodeId: string | null = run.current_node_id || 'trigger';
@@ -446,6 +449,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
               const safeUrl = await assertSafeWebhookUrl(node.data.url);
               await fetch(safeUrl, {
                 method: 'POST',
+                redirect: 'error',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                   event: node.data.eventLabel || 'overb2b.automation.step',
@@ -565,6 +569,19 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
             email: run.lead_email, mailboxId: mailbox.id,
           });
           if (!reservation) {
+            // A loop in the flow can revisit a message this contact already received. Move on, never repeat it.
+            const repeated = await query(
+              'select 1 from outreach_dispatches where action_key=$1 and sent_at is not null',
+              [['flow', run.run_id, node.id].join(':')],
+            );
+            if (repeated.rowCount) {
+              await logStep(run.automation_id, run.run_id, node, 'skipped', 'next', 'already_sent');
+              currNodeId = nextAutomationNodeId(def, node.id, 'next');
+              if (currNodeId) continue;
+              await finishRun(run, 'end', 'reached_end');
+              parked = true;
+              break;
+            }
             await query(
               `update automation_runs set locked_at=null,locked_by=null,current_node_id=$3,
                  last_error='Envio retido. Confira a elegibilidade e as reservas de envio.',
@@ -574,6 +591,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
             parked = true;
             break;
           }
+          reserved = { key: reservation.key, mailboxId: mailbox.id };
           const sendRes = await sendPlainTextEmail({
             messageId: reservation.messageId,
             fromEmail: mailbox.email,
@@ -665,7 +683,15 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
                do update set emails_sent = daily_stats.emails_sent + 1`,
               [run.organization_id, run.client_id, mailbox.id],
             );
+            // Persist the position with the delivery. A later failure must not return to this message.
+            await tx.query(
+              `update automation_runs set current_node_id=coalesce($2,current_node_id),assigned_mailbox_id=$3,
+                 thread_root_message_id=$4,last_message_id=$5,references_chain=$6,status='active',
+                 last_error=null,send_failures=0 where id=$1 and status in ('active','waiting')`,
+              [run.run_id, nextAutomationNodeId(def, node.id, 'next'), mailbox.id, rootMsgId, lastMsgId, refsChain],
+            );
           });
+          reserved = undefined;
 
           await logStep(run.automation_id, run.run_id, node, 'completed', 'next', mailbox.email);
           currNodeId = nextAutomationNodeId(def, node.id, 'next');
@@ -698,13 +724,15 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       console.error(`[AutomationEngine] Falha no run ${run.run_id}:`, msg);
-      await query(
-        `update automation_runs
-         set locked_at = null, locked_by = null, last_error = $2,
-             next_run_at = now() + interval '20 minutes', updated_at = now()
-         where id = $1`,
-        [run.run_id, msg.slice(0, 400)],
-      );
+      await settleFailure({
+        error: err,
+        ...reserved,
+        kind: 'flow',
+        id: run.run_id,
+        organizationId: run.organization_id,
+        clientId: run.client_id,
+        email: run.lead_email,
+      });
     }
   }
 

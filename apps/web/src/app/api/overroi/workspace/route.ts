@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getOverRoiWorkspaceContext, query } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
 
 const syncSchema = z.object({
   action: z.enum(['sync_agency_clients', 'sync_team_payer']),
@@ -18,7 +18,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     if (!session.overroiSub) {
       return Response.json(
         { error: 'Vincule sua conta ao OverRoi ID antes de sincronizar Equipes ou Agência.' },

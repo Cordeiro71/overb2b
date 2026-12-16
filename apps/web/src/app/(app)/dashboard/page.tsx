@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useCallback, useRef, useLayoutEffect } from 'react';
+import { sources, useData } from '@/lib/data';
 import Link from 'next/link';
 import { MoreHorizontal, X, RefreshCw } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
@@ -213,10 +214,8 @@ function Change({
 }
 
 function Queue({ client }: { client: string }) {
-  const [data, setData] = useState<Data>();
-  const [error, setError] = useState(false);
-  const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision((n) => n + 1), []);
+  const { data, error, reload } = useData<Data>(sources.today(client), { every: 60_000 });
+  const refresh = useCallback(() => void reload(), [reload]);
 
   const { rememberView } = useClientScope();
   const saved = rememberView.current.get(client);
@@ -287,30 +286,6 @@ function Queue({ client }: { client: string }) {
   const [sent, report] = useState('');
   const [reviewed, mark] = useState(false);
   const [limit, setLimit] = useState(25);
-  useEffect(() => {
-    const c = new AbortController();
-    setError(false);
-    fetch('/api/today?clientId=' + client, { signal: c.signal })
-      .then(async (res) => {
-        if (!res.ok) throw Error();
-        const result: Data = await res.json();
-        if (!c.signal.aborted) setData(result);
-      })
-      .catch(() => {
-        if (!c.signal.aborted) setError(true);
-      });
-    return () => c.abort();
-  }, [client, revision]);
-  useEffect(() => {
-    window.addEventListener('focus', refresh);
-    const timer = setInterval(() => {
-      if (!document.hidden) refresh();
-    }, 60000);
-    return () => {
-      window.removeEventListener('focus', refresh);
-      clearInterval(timer);
-    };
-  }, [refresh]);
   const items = (data?.items || []).filter(
     (i) => !filter || (filter === 'mine' ? i.ownerId === data?.me : !i.ownerId),
   );
@@ -568,6 +543,7 @@ function Queue({ client }: { client: string }) {
               ) : (
                 <Conversation
                   activeId={current.id}
+                  clientId={current.clientId}
                   recovery={current}
                   close={close}
                   clearRecovery={() => {

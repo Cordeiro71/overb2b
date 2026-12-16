@@ -1,5 +1,6 @@
 'use client';
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
+import { sources, useData } from '@/lib/data';
 import { useClientScope } from '../ClientContext';
 import { Modal } from '../ui';
 
@@ -31,22 +32,7 @@ export async function request<T>(
   return res.json();
 }
 export function useLoad<T>(client: string, view = '') {
-  const [data, set] = useState<T>();
-  const [error, fail] = useState('');
-  const [version, bump] = useState(0);
-  useEffect(() => {
-    const c = new AbortController();
-    fail('');
-    request<T>(client, undefined, view, c.signal)
-      .then((r) => {
-        if (!c.signal.aborted) set(r);
-      })
-      .catch((e) => {
-        if (!c.signal.aborted) fail(e.message);
-      });
-    return () => c.abort();
-  }, [client, view, version]);
-  const reload = () => bump((v) => v + 1);
+  const { data, error, reload } = useData<T>(sources.commercial(client, view));
   return {
     data,
     reload,

@@ -59,7 +59,7 @@ export function isOptOut(body: string) {
       /^.*(?:clique aqui|clique para|para (?:se )?descadastr|click (?:here|to)|to unsubscribe|unsubscribe here).*$/gm,
       '',
     );
-  return /\b(descadastr\w*|me remov\w*|remov(?:a|er) (?:me|meu|o meu|este)|retir(?:e|ar) (?:me|meu|o meu)|pare de (?:enviar|mandar)|nao (?:me )?(?:envie|mande|entre em contato)|nao quero (?:mais )?receber|unsubscribe|remove me|stop emailing)\b/.test(
+  return /\b(descadastr\w*|me remov\w*|remov(?:a|er|am) (?:me|meu|o meu|este|nosso|o nosso|esse)|retir(?:e|ar) (?:me|meu|o meu)|pare de (?:enviar|mandar)|nao (?:me )?(?:envie|mande|entre em contato)|nao quero (?:mais )?receber|unsubscribe|remove me|stop emailing)\b/.test(
     text,
   );
 }

@@ -16,6 +16,8 @@ export function getPool(): Pool {
   if (!globalThis.__overb2bPgPool) {
     globalThis.__overb2bPgPool = new Pool({
       connectionString: getDatabaseUrl(),
+      // JIT compilation costs seconds on our many short, wide queries and never pays for itself.
+      options: '-c jit=off',
       max: Number(process.env.PG_POOL_MAX || 15),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
@@ -41,7 +43,8 @@ export async function withTransaction<T>(
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    // A broken connection must not hide the original error.
+    await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally {
     client.release();

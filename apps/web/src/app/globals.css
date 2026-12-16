@@ -556,3 +556,60 @@ td button:focus-visible {
     margin-inline: calc(-1 * var(--gutter));
   }
 }
+
+.thread-row {
+  display: block;
+  width: 100%;
+  padding: 14px 16px;
+  text-align: left;
+  border-left: 2px solid transparent;
+}
+.thread-row:hover {
+  background: var(--canvas);
+}
+.thread-row[aria-current='true'] {
+  background: var(--soft);
+  border-left-color: var(--accent);
+}
+.thread-name {
+  font-weight: 500;
+}
+.thread-row[data-unread='true'] .thread-name {
+  font-weight: 700;
+}
+.unread-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--accent);
+}
+.filters .count {
+  margin-left: 6px;
+  color: var(--accent);
+  font-weight: 650;
+}
+.filter-more {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border-bottom: 2px solid transparent;
+}
+.filter-more[data-active='true'] {
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.notice-link {
+  padding: 8px 0;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--warning);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.timeline {
+  max-height: max(220px, calc(100dvh - 640px));
+}

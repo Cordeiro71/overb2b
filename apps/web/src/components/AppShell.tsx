@@ -24,6 +24,7 @@ import {
 import { OverRoiAppSwitcher, type OverRoiApp } from '@overroi/id-sdk/react';
 import { Brand } from './Brand';
 import { useClientScope } from './ClientContext';
+import { clearData, sources, warmData } from '@/lib/data';
 
 interface AppShellProps {
   user: {
@@ -60,6 +61,15 @@ const sections: Record<string, string> = {
   automations: '/campaigns',
   warmup: '/mailboxes',
 };
+// What each destination asks for when it opens.
+const needs: Record<string, (client: string) => string[]> = {
+  '/dashboard': (c) => [sources.today(c)],
+  '/unibox': (c) => [sources.inbox(c)],
+  '/companies': (c) => (c ? [sources.commercial(c), sources.commercial(c, 'radar')] : []),
+  '/campaigns': (c) => [sources.campaigns(c)],
+  '/results': (c) => [sources.dashboard(c)],
+  '/mailboxes': (c) => [sources.mailboxes(c)],
+};
 function PendingRoute() {
   const { pending } = useLinkStatus();
   return pending ? (
@@ -71,7 +81,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
   const pathname = usePathname();
   const router = useRouter();
   const { ready, clients, selectedClientId, setSelectedClientId } = useClientScope();
-  // Prefetch page code only. Account data is fetched by the destination on mount.
+  // Prepare the page and its data before the click. The destination confirms the data when it opens.
   const [warm, setWarm] = useState(false);
   useEffect(() => {
     const connection = (
@@ -84,8 +94,21 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
     return () => window.clearTimeout(timer);
   }, []);
   const prepare = (path: string) => {
-    if (path !== pathname) router.prefetch(path);
+    if (path === pathname) return;
+    router.prefetch(path);
+    void warmData(needs[path]?.(selectedClientId) || []);
   };
+  useEffect(() => {
+    if (!warm || !ready) return;
+    const timer = window.setTimeout(() => {
+      const open = needs[window.location.pathname]?.(selectedClientId) || [];
+      const urls = ['/dashboard', '/unibox', '/campaigns', '/results', '/mailboxes'].flatMap((p) =>
+        needs[p](selectedClientId),
+      );
+      void warmData(urls.filter((u) => !open.includes(u)));
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [warm, ready, selectedClientId]);
 
   const [workerOnline, setWorkerOnline] = useState<'loading' | 'online' | 'offline'>('loading');
   const [dryRun, setDryRun] = useState(false);
@@ -133,9 +156,10 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
   }, []);
 
   async function handleLogout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    router.push('/login');
-    router.refresh();
+    await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    clearData();
+    // A full load also drops the pages kept in memory.
+    window.location.assign('/login');
   }
 
   const suggestionsUrl = `${idUrl.replace(/\/+$/, '')}/sugestoes?app=${encodeURIComponent(currentSlug)}`;
@@ -168,7 +192,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
               <Link
                 key={href}
                 href={href}
-                prefetch={warm && group === groups[0] && pathname !== href}
+                prefetch={warm && pathname !== href}
                 onMouseEnter={() => prepare(href)}
                 onFocus={() => prepare(href)}
                 onTouchStart={() => prepare(href)}
@@ -267,11 +291,13 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
             }}
           >
             <option value="">Todos os clientes</option>
-            {clients.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
+            {clients
+              .filter((c) => c.status !== 'archived' || c.id === selectedClientId)
+              .map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
             <optgroup label="Gerenciar">
               <option value="/clients">Carteira de clientes</option>
               <option value="/preferences">Preferências e conexões</option>

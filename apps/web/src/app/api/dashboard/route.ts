@@ -56,7 +56,7 @@ export async function GET(req: Request) {
            coalesce(sum(daily_limit) filter (where status in ('ready', 'active')), 0)::text as daily_capacity,
            coalesce(sum(sent_today), 0)::text as sent_today
          from mailboxes
-         where organization_id = $1 ${clientFilterMailbox}`,
+         where organization_id = $1 and archived_at is null ${clientFilterMailbox}`,
           params,
         ),
         query<{

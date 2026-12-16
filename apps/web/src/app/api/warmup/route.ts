@@ -24,7 +24,7 @@ export async function GET() {
            greatest(1, extract(day from (now() - m.warmup_started_at))::int + 1) as warmup_days
          from mailboxes m
          left join clients c on c.id = m.client_id
-         where m.organization_id = $1
+         where m.organization_id = $1 and m.archived_at is null
          order by m.warmup_started_at desc`,
         [session.organizationId],
       ),

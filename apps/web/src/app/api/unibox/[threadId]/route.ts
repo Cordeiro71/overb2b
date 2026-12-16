@@ -25,6 +25,9 @@ export async function GET(_req: Request, context: { params: Promise<{ threadId: 
 
     const tRes = await query(
       `select t.*, c.name as client_name, m.email as mailbox_email, m.display_name as mailbox_display_name,
+              m.archived_at is not null as mailbox_archived,
+              coalesce((select lower(from_email) from messages where thread_id=t.id and direction='inbound' and not is_bounce
+                order by sent_at desc,id desc limit 1),lower(t.contact_email)) as reply_to,
               l.company as lead_company, l.role_title as lead_role,
               (select case when count(*)=1 then min(due_at) end from commitments k
                where k.organization_id=t.organization_id and k.thread_id=t.id and k.status='open'

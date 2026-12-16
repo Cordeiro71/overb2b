@@ -19,8 +19,8 @@ Uma resposta humana interrompe a prospecção do contato e da empresa vinculada 
 
 ## Diagnóstico operacional
 
-- `inbox_receipts` registra coordenadas IMAP e resultado. O estado `review` indica associação ambígua. Consulte a mensagem na caixa original usando caixa, validade e UID. O processamento não associa o conteúdo nem chama a IA nesse caso. A primeira sincronização continua limitada às últimas 30 mensagens. A importação histórica usa um processo separado, descrito em [Recuperação V2](recuperacao-v2.md).
-- `outreach_dispatches` registra a reserva por passo de campanha ou nó de fluxo antes do SMTP. Uma confirmação perdida deixa a reserva pendente e bloqueia nova tentativa automática na caixa. Procure o `smtp_message_id` no provedor e confronte o resultado com a conversa e a execução antes de intervir. A reconciliação é manual. O bloqueio não desfaz uma mensagem já entregue ao SMTP.
+- `inbox_receipts` registra coordenadas IMAP e resultado. O estado `review` indica associação ambígua. O remetente e o assunto aparecem em **Conversas → mensagens não associadas**. Consulte o texto na caixa original. O processamento não associa o conteúdo nem chama a IA nesse caso. A primeira sincronização continua limitada às últimas 30 mensagens. A importação histórica usa um processo separado, descrito em [Recuperação V2](recuperacao-v2.md).
+- `outreach_dispatches` registra a reserva por passo de campanha ou nó de fluxo antes do SMTP. Uma confirmação perdida retém só aquele contato. Confira a pasta Enviados e resolva em **Envio → Envios sem confirmação**. Veja os tipos de falha em [Revisão de dezembro](revisao-2026-12.md).
 - Se uma etapa de classificação falhar depois do registro de entrada, a resposta e a pausa já estão gravadas. Reclassifique a conversa pela Unibox. Reprocessar o mesmo evento IMAP não repete notificações ou cobranças.
 
 ## Testes automatizados

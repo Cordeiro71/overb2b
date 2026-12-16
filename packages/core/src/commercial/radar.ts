@@ -115,7 +115,9 @@ export async function radar(org: string, client: string) {
     select id::text,kind,evidence,source,decision,occurred_at from commercial_events where company_id=c.id and client_id=$2
     order by occurred_at desc limit 30) e) events,
  (select min(x.sent_at) from outreach_dispatches x join leads l on x.lead_id=l.id where l.company_id=c.id and x.simulated is not true) first_touch,
- (select min(m.sent_at) from threads t join leads l on l.id=t.lead_id join conversation_messages m on m.thread_id=t.id
+ -- The lateral keeps the thread index usable. Joining the view directly scans every message per company.
+ (select min(x.at) from leads l join threads t on t.lead_id=l.id
+    cross join lateral (select min(m.sent_at) at from conversation_messages m where m.thread_id=t.id) x
     where l.company_id=c.id and t.client_id=$2) first_mail,
  r.captured_at,
  (select min(at_time) from commercial_outcomes where company_id=c.id and kind='qualified') qualified,

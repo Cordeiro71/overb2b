@@ -16,8 +16,18 @@ import {
 import { OverRoiIdButton } from '@overroi/id-sdk/react';
 import '@overroi/id-sdk/assets/button.css';
 import { Badge } from '@/components/ui';
+import { TeamSection } from './Team';
+
+const PLANS: Record<string, string> = {
+  agency_starter: 'Agency Starter',
+  saas_growth: 'SaaS Growth',
+  saas_scale: 'SaaS Scale',
+  enterprise: 'Enterprise',
+};
 
 interface SettingsPayload {
+  canManage: boolean;
+  insecure: string[];
   organization: {
     id: string;
     name: string;
@@ -114,7 +124,6 @@ function SettingsContent() {
   const [overroi, setOverroi] = useState<OverRoiStatusPayload | null>(null);
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [orgName, setOrgName] = useState('');
-  const [plan, setPlan] = useState('agency_starter');
   const [millionVerifierApiKey, setMillionVerifierApiKey] = useState('');
   const [reoonApiKey, setReoonApiKey] = useState('');
   const [zapmailApiKey, setZapmailApiKey] = useState('');
@@ -167,7 +176,6 @@ function SettingsContent() {
       if (signal.aborted) return;
       setData(json);
       setOrgName(json.organization?.name || '');
-      setPlan(json.organization?.plan || 'agency_starter');
       setDefaultWebhookUrl(json.integrations?.defaultWebhookUrl || '');
     } catch {
       if (!signal.aborted) setErrorMsg('Não foi possível carregar as configurações.');
@@ -220,7 +228,6 @@ function SettingsContent() {
     try {
       const payload: Record<string, string> = {
         organizationName: orgName,
-        plan,
         defaultWebhookUrl,
       };
       if (millionVerifierApiKey) payload.millionVerifierApiKey = millionVerifierApiKey;
@@ -286,6 +293,11 @@ function SettingsContent() {
         aria-label="Seções de configurações"
         className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium"
       >
+        {data.canManage && (
+          <a className="hover:text-accent underline underline-offset-4" href="#equipe">
+            Equipe
+          </a>
+        )}
         <a className="hover:text-accent underline underline-offset-4" href="#overroi">
           OverRoi ID
         </a>
@@ -309,6 +321,25 @@ function SettingsContent() {
           {errorMsg}
         </div>
       )}
+
+      {data.insecure.length > 0 && (
+        <div role="alert" className="border border-danger bg-negative p-5 space-y-2 text-sm">
+          <h2 className="font-semibold text-danger">Troque as chaves de segurança do servidor</h2>
+          <p>
+            {data.insecure.join(' e ')} {data.insecure.length > 1 ? 'usam' : 'usa'} o valor de exemplo do
+            projeto. Com ele, outra pessoa pode entrar como qualquer usuário ou ler as senhas das caixas.
+            Altere no Dokploy e publique de novo.
+          </p>
+          {data.insecure.includes('CREDENTIALS_ENCRYPTION_KEY') && (
+            <p>
+              Ao trocar CREDENTIALS_ENCRYPTION_KEY, as senhas das caixas e as chaves de provedores
+              precisam ser digitadas de novo.
+            </p>
+          )}
+        </div>
+      )}
+
+      {data.canManage && <TeamSection />}
 
       {/* Account Link CTA when logged in locally and not yet linked to OverRoi ID */}
       {overroi?.oidcEnabled && !overroi.linkedToOverRoi && (
@@ -534,168 +565,169 @@ function SettingsContent() {
         )}
       </div>
 
-      <form onSubmit={handleSave} className="space-y-6">
-        <div id="organizacao" className="sheet space-y-4">
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold text-ink">Organização</h2>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="nome-da-organizacao" className="mb-1 block text-xs font-semibold text-copy">
-                Nome da organização
-              </label>
-              <input
-                id="nome-da-organizacao"
-                value={orgName}
-                onChange={(e) => setOrgName(e.target.value)}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
+      <form onSubmit={handleSave}>
+        <fieldset disabled={!data.canManage} className="space-y-6 min-w-0">
+          {!data.canManage && (
+            <p className="text-sm text-copy">Somente administradores alteram estas configurações.</p>
+          )}
+          <div id="organizacao" className="sheet space-y-4">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold text-ink">Organização</h2>
             </div>
-            <div>
-              <label htmlFor="plano" className="mb-1 block text-xs font-semibold text-copy">
-                Plano
-              </label>
-              <select
-                id="plano"
-                value={plan}
-                onChange={(e) => setPlan(e.target.value)}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              >
-                <option value="agency_starter">Agency Starter (Multi-cliente)</option>
-                <option value="saas_growth">SaaS Growth</option>
-                <option value="saas_scale">SaaS Scale</option>
-                <option value="enterprise">Enterprise</option>
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="lead-webhook" className="mb-1 block text-xs font-semibold text-copy">
-              Webhook de leads interessados (HTTPS)
-            </label>
-            <input
-              type="url"
-              id="lead-webhook"
-              value={defaultWebhookUrl}
-              onChange={(e) => setDefaultWebhookUrl(e.target.value)}
-              placeholder="https://seu-n8n-no-dokploy.com/webhook/overb2b"
-              className="w-full border border-rule px-3 py-2 text-sm"
-            />
-          </div>
-        </div>
-
-        <div id="provedores" className="sheet space-y-4">
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold text-ink">Provedores de e-mail e validação</h2>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label htmlFor="millionverifier-api-key" className="text-xs font-semibold text-copy">
-                  MillionVerifier API Key
-                </label>
-                <Badge variant={integ.millionVerifierConfigured ? 'success' : 'neutral'}>
-                  {integ.millionVerifierConfigured ? 'Ativo' : 'DNS Nativo'}
-                </Badge>
-              </div>
-              <input
-                id="millionverifier-api-key"
-                type="password"
-                value={millionVerifierApiKey}
-                onChange={(e) => setMillionVerifierApiKey(e.target.value)}
-                placeholder={integ.millionVerifierMasked || 'Cole para validação profunda'}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label htmlFor="reoon-api-key" className="text-xs font-semibold text-copy">
-                  Reoon API Key
-                </label>
-                <Badge variant={integ.reoonConfigured ? 'success' : 'neutral'}>
-                  {integ.reoonConfigured ? 'Ativo' : 'Não configurado'}
-                </Badge>
-              </div>
-              <input
-                id="reoon-api-key"
-                type="password"
-                value={reoonApiKey}
-                onChange={(e) => setReoonApiKey(e.target.value)}
-                placeholder={integ.reoonMasked || 'Opcional'}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label htmlFor="zapmail-api-key-google-m365" className="text-xs font-semibold text-copy">
-                  Zapmail API Key (Google/M365)
-                </label>
-                <Badge variant={integ.zapmailConfigured ? 'success' : 'neutral'}>
-                  {integ.zapmailConfigured ? 'Ativo' : 'Não configurado'}
-                </Badge>
-              </div>
-              <input
-                id="zapmail-api-key-google-m365"
-                type="password"
-                value={zapmailApiKey}
-                onChange={(e) => setZapmailApiKey(e.target.value)}
-                placeholder={integ.zapmailMasked || 'Provisionamento 1-clique'}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label htmlFor="maildoso-api-key-smtp" className="text-xs font-semibold text-copy">
-                  Maildoso API Key (SMTP)
-                </label>
-                <Badge variant={integ.maildosoConfigured ? 'success' : 'neutral'}>
-                  {integ.maildosoConfigured ? 'Ativo' : 'Não configurado'}
-                </Badge>
-              </div>
-              <input
-                id="maildoso-api-key-smtp"
-                type="password"
-                value={maildosoApiKey}
-                onChange={(e) => setMaildosoApiKey(e.target.value)}
-                placeholder={integ.maildosoMasked || 'Provisionamento 1-clique'}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <div className="mb-1 flex items-center justify-between">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
                 <label
-                  htmlFor="instantly-api-v2-ponte-warmup-fase-1"
-                  className="text-xs font-semibold text-copy"
+                  htmlFor="nome-da-organizacao"
+                  className="mb-1 block text-xs font-semibold text-copy"
                 >
-                  Instantly API v2 (Ponte Warmup Fase 1)
+                  Nome da organização
                 </label>
-                <Badge variant={integ.instantlyConfigured ? 'success' : 'neutral'}>
-                  {integ.instantlyConfigured ? 'Ativo' : 'Pool Nativo'}
-                </Badge>
+                <input
+                  id="nome-da-organizacao"
+                  value={orgName}
+                  onChange={(e) => setOrgName(e.target.value)}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
               </div>
+              <div>
+                <p className="mb-1 text-xs font-semibold text-copy">Plano</p>
+                <p id="plano" className="py-2 text-sm">
+                  {PLANS[data.organization.plan] || data.organization.plan}
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="lead-webhook" className="mb-1 block text-xs font-semibold text-copy">
+                Webhook de leads interessados (HTTPS)
+              </label>
               <input
-                id="instantly-api-v2-ponte-warmup-fase-1"
-                type="password"
-                value={instantlyApiKey}
-                onChange={(e) => setInstantlyApiKey(e.target.value)}
-                placeholder={integ.instantlyMasked || 'Opcional para modo híbrido'}
+                type="url"
+                id="lead-webhook"
+                value={defaultWebhookUrl}
+                onChange={(e) => setDefaultWebhookUrl(e.target.value)}
+                placeholder="https://seu-n8n-no-dokploy.com/webhook/overb2b"
                 className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
           </div>
 
-          <div className="flex justify-end pt-2">
-            <button type="submit" disabled={saving} className="btn disabled:opacity-60">
-              <Save className="h-4 w-4" />
-              {saving ? 'Salvando...' : 'Salvar configurações'}
-            </button>
+          <div id="provedores" className="sheet space-y-4">
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-semibold text-ink">Provedores de e-mail e validação</h2>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label htmlFor="millionverifier-api-key" className="text-xs font-semibold text-copy">
+                    MillionVerifier API Key
+                  </label>
+                  <Badge variant={integ.millionVerifierConfigured ? 'success' : 'neutral'}>
+                    {integ.millionVerifierConfigured ? 'Ativo' : 'DNS Nativo'}
+                  </Badge>
+                </div>
+                <input
+                  id="millionverifier-api-key"
+                  type="password"
+                  value={millionVerifierApiKey}
+                  onChange={(e) => setMillionVerifierApiKey(e.target.value)}
+                  placeholder={integ.millionVerifierMasked || 'Cole para validação profunda'}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label htmlFor="reoon-api-key" className="text-xs font-semibold text-copy">
+                    Reoon API Key
+                  </label>
+                  <Badge variant={integ.reoonConfigured ? 'success' : 'neutral'}>
+                    {integ.reoonConfigured ? 'Ativo' : 'Não configurado'}
+                  </Badge>
+                </div>
+                <input
+                  id="reoon-api-key"
+                  type="password"
+                  value={reoonApiKey}
+                  onChange={(e) => setReoonApiKey(e.target.value)}
+                  placeholder={integ.reoonMasked || 'Opcional'}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label
+                    htmlFor="zapmail-api-key-google-m365"
+                    className="text-xs font-semibold text-copy"
+                  >
+                    Zapmail API Key (Google/M365)
+                  </label>
+                  <Badge variant={integ.zapmailConfigured ? 'success' : 'neutral'}>
+                    {integ.zapmailConfigured ? 'Ativo' : 'Não configurado'}
+                  </Badge>
+                </div>
+                <input
+                  id="zapmail-api-key-google-m365"
+                  type="password"
+                  value={zapmailApiKey}
+                  onChange={(e) => setZapmailApiKey(e.target.value)}
+                  placeholder={integ.zapmailMasked || 'Provisionamento 1-clique'}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label htmlFor="maildoso-api-key-smtp" className="text-xs font-semibold text-copy">
+                    Maildoso API Key (SMTP)
+                  </label>
+                  <Badge variant={integ.maildosoConfigured ? 'success' : 'neutral'}>
+                    {integ.maildosoConfigured ? 'Ativo' : 'Não configurado'}
+                  </Badge>
+                </div>
+                <input
+                  id="maildoso-api-key-smtp"
+                  type="password"
+                  value={maildosoApiKey}
+                  onChange={(e) => setMaildosoApiKey(e.target.value)}
+                  placeholder={integ.maildosoMasked || 'Provisionamento 1-clique'}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <div className="mb-1 flex items-center justify-between">
+                  <label
+                    htmlFor="instantly-api-v2-ponte-warmup-fase-1"
+                    className="text-xs font-semibold text-copy"
+                  >
+                    Instantly API v2 (Ponte Warmup Fase 1)
+                  </label>
+                  <Badge variant={integ.instantlyConfigured ? 'success' : 'neutral'}>
+                    {integ.instantlyConfigured ? 'Ativo' : 'Pool Nativo'}
+                  </Badge>
+                </div>
+                <input
+                  id="instantly-api-v2-ponte-warmup-fase-1"
+                  type="password"
+                  value={instantlyApiKey}
+                  onChange={(e) => setInstantlyApiKey(e.target.value)}
+                  placeholder={integ.instantlyMasked || 'Opcional para modo híbrido'}
+                  className="w-full border border-rule px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button type="submit" disabled={saving} className="btn disabled:opacity-60">
+                <Save className="h-4 w-4" />
+                {saving ? 'Salvando…' : 'Salvar configurações'}
+              </button>
+            </div>
           </div>
-        </div>
+        </fieldset>
       </form>
 
       <details className="border-t border-line py-4 text-sm">

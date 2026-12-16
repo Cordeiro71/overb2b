@@ -1,12 +1,9 @@
 import { checkDomainDnsHealth, mapMxProviderToGroup, query } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin } from '@/lib/auth';
 
-export async function POST(
-  _req: Request,
-  context: { params: Promise<{ id: string }> },
-) {
+export async function POST(_req: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const { id } = await context.params;
 
     const mbRes = await query<{ id: string; domain: string; provider: string }>(

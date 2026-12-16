@@ -155,13 +155,13 @@ export default function NewCampaignPage() {
           goal: goal ? { target, days, positive } : undefined,
         }),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as { error?: string; campaignId?: string };
       if (!res.ok) {
         setError(data.error || 'Erro ao salvar campanha');
         return;
       }
       setSelectedClientId(clientId);
-      router.push('/campaigns');
+      router.push('/campaigns/' + data.campaignId);
     } catch {
       setError('Falha ao salvar. Confira a lista antes de repetir.');
     } finally {

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getAutomationTrigger, query, type AutomationDefinition } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin } from '@/lib/auth';
 
 const enrollSchema = z.object({
   leadId: z.string().optional(),
@@ -9,7 +9,7 @@ const enrollSchema = z.object({
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const { id } = await context.params;
     const body = enrollSchema.parse(await req.json().catch(() => ({})));
 

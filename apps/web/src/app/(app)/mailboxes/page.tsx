@@ -1,11 +1,14 @@
 'use client';
 import { SendingNav } from '@/components/SectionNav';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
+import { send, sources, useData } from '@/lib/data';
+import { EditMailbox, Unconfirmed } from './Edit';
 import {
   CheckCircle2,
   CloudLightning,
   Flame,
+  Pencil,
   Plus,
   RefreshCw,
   ShieldAlert,
@@ -46,6 +49,7 @@ interface MailboxRow {
     recommendations?: string[];
   };
   last_error: string | null;
+  unconfirmed: number;
 }
 
 const SMTP_PRESETS = {
@@ -92,9 +96,14 @@ const SMTP_PRESETS = {
 } as const;
 
 export default function MailboxesPage() {
-  const { clients, selectedClientId } = useClientScope();
-  const [mailboxes, setMailboxes] = useState<MailboxRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { clients, selectedClientId, canManage } = useClientScope();
+  const {
+    data,
+    error,
+    reload: load,
+  } = useData<{ mailboxes: MailboxRow[] }>(sources.mailboxes(selectedClientId), { every: 60_000 });
+  const mailboxes = data?.mailboxes || [];
+  const [editing, edit] = useState<MailboxRow>();
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.get('connect') === '1') {
@@ -141,22 +150,6 @@ export default function MailboxesPage() {
     lastNamePrefix: 'Comercial',
     providerType: 'google',
   });
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const qs = selectedClientId ? `?clientId=${selectedClientId}` : '';
-      const res = await fetch(`/api/mailboxes${qs}`);
-      const data = (await res.json()) as { mailboxes: MailboxRow[] };
-      setMailboxes(data.mailboxes || []);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedClientId]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   function applyPreset(key: keyof typeof SMTP_PRESETS) {
     const p = SMTP_PRESETS[key];
@@ -302,18 +295,31 @@ export default function MailboxesPage() {
     }
   }
 
-  async function handlePromoteReady(id: string) {
-    await fetch(`/api/mailboxes/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'ready' }),
-    });
+  async function release(mb: MailboxRow) {
+    try {
+      await send(`/api/mailboxes/${mb.id}`, 'PATCH', { status: 'ready' });
+      setToast({ type: 'ok', text: mb.email + ' liberada para campanhas.' });
+    } catch (e) {
+      setToast({ type: 'err', text: (e as Error).message });
+    }
     await load();
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm('Remover esta caixa postal?')) return;
-    await fetch(`/api/mailboxes/${id}`, { method: 'DELETE' });
+  async function handleDelete(mb: MailboxRow) {
+    if (
+      !confirm(
+        'Remover ' +
+          mb.email +
+          '? Os envios param e a senha é apagada. As conversas e os resultados continuam disponíveis, e conectar a caixa de novo retoma o histórico.',
+      )
+    )
+      return;
+    try {
+      await send(`/api/mailboxes/${mb.id}`, 'DELETE');
+      setToast({ type: 'ok', text: mb.email + ' removida. As conversas foram mantidas.' });
+    } catch (e) {
+      setToast({ type: 'err', text: (e as Error).message });
+    }
     await load();
   }
 
@@ -323,31 +329,45 @@ export default function MailboxesPage() {
         <div>
           <h1 className="page-title">Caixas de e-mail</h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            onClick={() => {
-              setToast(null);
-              setProvisionOpen(true);
-            }}
-            className="btn secondary"
-          >
-            <CloudLightning className="h-4 w-4" />
-            Provisionar caixas
-          </button>
-          <button
-            onClick={() => {
-              setToast(null);
-              setForm((current) => ({ ...current, clientId: selectedClientId }));
-              setConnectOpen(true);
-            }}
-            className="btn"
-          >
-            <Plus className="h-4 w-4" />
-            Conectar caixa
-          </button>
-        </div>
+        {canManage && (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={() => {
+                setToast(null);
+                setProvisionOpen(true);
+              }}
+              className="btn secondary"
+            >
+              <CloudLightning className="h-4 w-4" />
+              Provisionar caixas
+            </button>
+            <button
+              onClick={() => {
+                setToast(null);
+                setForm((current) => ({ ...current, clientId: selectedClientId }));
+                setConnectOpen(true);
+              }}
+              className="btn"
+            >
+              <Plus className="h-4 w-4" />
+              Conectar caixa
+            </button>
+          </div>
+        )}
       </div>
       <SendingNav />
+      <Unconfirmed canManage={canManage} changed={load} />
+      {editing && (
+        <EditMailbox
+          mailbox={editing}
+          close={() => edit(undefined)}
+          saved={(text, ok) => {
+            edit(undefined);
+            setToast({ type: ok ? 'ok' : 'err', text });
+            void load();
+          }}
+        />
+      )}
 
       {toast && (
         <div
@@ -376,17 +396,23 @@ export default function MailboxesPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {loading ? (
+              {!data ? (
                 <tr>
                   <td colSpan={7} className="px-5 py-10 text-center text-muted">
-                    Carregando caixas...
+                    {error ? (
+                      <button className="text-danger" onClick={load}>
+                        {error}
+                      </button>
+                    ) : (
+                      'Carregando caixas…'
+                    )}
                   </td>
                 </tr>
               ) : mailboxes.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-5 py-12 text-center text-muted">
                     Nenhuma caixa conectada. Clique em <strong>Conectar caixa</strong> ou{' '}
-                    <strong>Provisionar 1-Clique</strong>.
+                    <strong>Provisionar caixas</strong>.
                   </td>
                 </tr>
               ) : (
@@ -409,12 +435,20 @@ export default function MailboxesPage() {
                       </td>
                       <td data-label="Status" className="px-4 py-4">
                         <MailboxStatusBadge status={mb.status} />
-                        {mb.status === 'warming' && (
+                        {canManage && ['warming', 'paused_bounce'].includes(mb.status) && (
                           <button
-                            onClick={() => handlePromoteReady(mb.id)}
-                            className="mt-1 block text-[11px] font-medium text-accent hover:underline"
+                            onClick={() => release(mb)}
+                            className="mt-1 block text-left text-[11px] font-medium text-accent hover:underline"
                           >
-                            Liberar para campanhas
+                            {mb.status === 'warming' ? 'Liberar para campanhas' : 'Reativar envios'}
+                          </button>
+                        )}
+                        {canManage && mb.status === 'error' && (
+                          <button
+                            onClick={() => edit(mb)}
+                            className="mt-1 block text-left text-[11px] font-medium text-accent hover:underline"
+                          >
+                            Atualizar senha
                           </button>
                         )}
                       </td>
@@ -476,33 +510,43 @@ export default function MailboxesPage() {
                         </p>
                       </td>
                       <td data-label="Ações" className="px-5 py-4 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            disabled={busyId === mb.id}
-                            onClick={() => handleCheckDns(mb.id)}
-                            title="Reauditar DNS (SPF/DKIM/DMARC/MX)"
-                            className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
-                          >
-                            <RefreshCw
-                              className={`h-3.5 w-3.5 ${busyId === mb.id ? 'animate-spin' : ''}`}
-                            />
-                          </button>
-                          <button
-                            disabled={busyId === mb.id}
-                            onClick={() => handleTestSmtp(mb.id)}
-                            title="Testar conexão SMTP"
-                            className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
-                          >
-                            <Wifi className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(mb.id)}
-                            title="Excluir"
-                            className="border border-line px-2.5 py-1.5 text-xs text-muted hover:border-line hover:bg-negative hover:text-danger"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                        {canManage && (
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => edit(mb)}
+                              aria-label={'Editar ' + mb.email}
+                              title="Editar"
+                              className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              disabled={busyId === mb.id}
+                              onClick={() => handleCheckDns(mb.id)}
+                              title="Reauditar DNS (SPF/DKIM/DMARC/MX)"
+                              className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${busyId === mb.id ? 'animate-spin' : ''}`}
+                              />
+                            </button>
+                            <button
+                              disabled={busyId === mb.id}
+                              onClick={() => handleTestSmtp(mb.id)}
+                              title="Testar conexão SMTP"
+                              className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
+                            >
+                              <Wifi className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              onClick={() => handleDelete(mb)}
+                              title="Remover"
+                              className="border border-line px-2.5 py-1.5 text-xs text-muted hover:border-line hover:bg-negative hover:text-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );

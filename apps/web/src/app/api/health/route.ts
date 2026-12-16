@@ -1,5 +1,5 @@
 import { query } from '@overb2b/core';
-import { ensureDbReady } from '@/lib/auth';
+import { ensureDbReady, getSession } from '@/lib/auth';
 
 export async function GET() {
   try {
@@ -29,6 +29,8 @@ export async function GET() {
       }
     }
 
+    // Counters and uptime are for people who work here.
+    if (!(await getSession())) return Response.json({ status: 'ok', database: 'connected' });
     return Response.json({
       status: 'ok',
       service: 'overb2b-web',
@@ -41,7 +43,6 @@ export async function GET() {
       {
         status: 'error',
         database: 'disconnected',
-        error: err instanceof Error ? err.message : String(err),
       },
       { status: 503 },
     );

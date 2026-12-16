@@ -5,7 +5,7 @@ import {
   validateAutomationDefinition,
   type AutomationDefinition,
 } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin } from '@/lib/auth';
 
 const statusSchema = z.object({
   status: z.enum(['draft', 'active', 'paused', 'archived']),
@@ -13,7 +13,7 @@ const statusSchema = z.object({
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const { id } = await context.params;
     const body = statusSchema.parse(await req.json());
 

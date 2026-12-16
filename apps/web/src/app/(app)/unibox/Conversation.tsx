@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Archive, Ban, RefreshCw, Send, Sparkles, Wand2 } from 'lucide-react';
+import { Archive, Ban, MailOpen, RefreshCw, Send, Sparkles, Wand2 } from 'lucide-react';
 import { Outcome, request } from '@/components/commercial/common';
 import { Returns } from './Returns';
 import { AiCategoryBadge } from '@/components/ui';
@@ -24,6 +24,9 @@ interface ThreadSummary {
 }
 
 interface ThreadDetail extends ThreadSummary {
+  reply_to: string;
+  mailbox_archived: boolean;
+  status: string;
   meeting_due: string | null;
   client_id: string | null;
   lead_company: string | null;
@@ -42,12 +45,18 @@ interface MessageRow {
 }
 
 export function Conversation({
+  clientId,
+  version,
   recovery,
   clearRecovery,
   activeId,
   loadThreads,
   close,
 }: {
+  /** When known, the context is requested together with the messages instead of after them. */
+  clientId?: string | null;
+  /** Changes when a new message arrives in this conversation. */
+  version?: string;
   recovery: { key: string; reason: string; review: boolean } | null;
   clearRecovery: () => void;
   activeId: string;
@@ -56,6 +65,8 @@ export function Conversation({
 }) {
   const timeline = React.useRef<HTMLDivElement>(null);
   const [initialRecovery] = useState(recovery);
+  const [knownClient] = useState(clientId);
+  const seen = React.useRef(version);
   const [detail, setDetail] = useState<ThreadDetail | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
   useEffect(() => {
@@ -79,7 +90,32 @@ export function Conversation({
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!version || version === seen.current) return;
+    const first = !seen.current;
+    seen.current = version;
+    if (first) return;
+    // A message arrived while the conversation was open. Show it and keep what is being written.
     const controller = new AbortController();
+    fetch(`/api/unibox/${activeId}`, { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d || controller.signal.aborted) return;
+        setDetail(d.thread);
+        setMessages(d.messages);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [version, activeId]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const context = (client: string) =>
+      request<{ brief: typeof brief }>(
+        client,
+        undefined,
+        'brief&thread=' + activeId + '&key=' + encodeURIComponent(initialRecovery?.key || ''),
+        controller.signal,
+      ).catch(() => undefined);
+    const early = knownClient ? context(knownClient) : undefined;
     fetch(`/api/unibox/${activeId}`, { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error();
@@ -90,14 +126,11 @@ export function Conversation({
         setDetail(d.thread);
         setMessages(d.messages);
         if (d.thread.meeting_due) suggestBooking(d.thread.meeting_due);
-        const result = d.thread.client_id
-          ? await request<{ brief: typeof brief }>(
-              d.thread.client_id,
-              undefined,
-              'brief&thread=' + activeId + '&key=' + encodeURIComponent(initialRecovery?.key || ''),
-              controller.signal,
-            ).catch(() => undefined)
-          : undefined;
+        const result = early
+          ? await early
+          : d.thread.client_id
+            ? await context(d.thread.client_id)
+            : undefined;
         if (controller.signal.aborted || ignoreBrief.current) return;
         const b = result?.brief;
         setBrief(b);
@@ -122,7 +155,7 @@ export function Conversation({
         if (!controller.signal.aborted) setNotice('Não foi possível abrir esta conversa.');
       });
     return () => controller.abort();
-  }, [activeId, initialRecovery]);
+  }, [activeId, initialRecovery, knownClient]);
 
   async function handleSendReply(e: React.FormEvent) {
     e.preventDefault();
@@ -273,13 +306,14 @@ export function Conversation({
 
   async function handleArchive() {
     if (!detail) return;
+    const archived = detail.status === 'archived';
     const saved = await fetch(`/api/unibox/${detail.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'archived' }),
+      body: JSON.stringify({ status: archived ? 'open' : 'archived' }),
     });
     if (!saved.ok) {
-      setNotice('Falha ao arquivar a conversa.');
+      setNotice('Não foi possível mover a conversa.');
       return;
     }
     close();
@@ -345,7 +379,23 @@ export function Conversation({
                 onClick={handleArchive}
                 className="inline-flex items-center gap-1 border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-canvas"
               >
-                <Archive className="h-3.5 w-3.5" /> Arquivar
+                <Archive className="h-3.5 w-3.5" />{' '}
+                {detail.status === 'archived' ? 'Reabrir' : 'Arquivar'}
+              </button>
+              <button
+                onClick={async () => {
+                  const saved = await fetch(`/api/unibox/${detail.id}`, {
+                    method: 'PATCH',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ isUnread: true }),
+                  }).catch(() => null);
+                  if (!saved?.ok) return setNotice('Não foi possível marcar como não lida.');
+                  close();
+                  await loadThreads();
+                }}
+                className="inline-flex items-center gap-1 border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-canvas"
+              >
+                <MailOpen className="h-3.5 w-3.5" /> Marcar como não lida
               </button>
             </div>
           </details>{' '}
@@ -363,10 +413,7 @@ export function Conversation({
       )}
 
       {/* Message Timeline */}
-      <div
-        className="flex-1 min-h-36 space-y-4 overflow-y-auto bg-canvas p-4 max-h-[380px]"
-        ref={timeline}
-      >
+      <div className="timeline flex-1 min-h-36 space-y-4 overflow-y-auto bg-canvas p-4" ref={timeline}>
         {messages.map((m) => (
           <div
             key={m.id}
@@ -421,6 +468,16 @@ export function Conversation({
             )}
           </div>
         )}
+        {detail.mailbox_archived && (
+          <p className="text-xs text-warning">
+            A caixa {detail.mailbox_email} foi removida. Conecte-a de novo em Envio para responder.
+          </p>
+        )}
+        {detail.reply_to !== detail.contact_email.toLowerCase() && (
+          <p className="text-xs text-copy">
+            A resposta vai para <strong>{detail.reply_to}</strong>, quem escreveu por último.
+          </p>
+        )}
         {notice && (
           <div role="status" className="bg-soft px-3 py-2 text-xs font-medium text-copy">
             {notice}
@@ -464,6 +521,7 @@ export function Conversation({
             disabled={
               uncertain ||
               sending ||
+              detail.mailbox_archived ||
               !replyText.trim() ||
               ['bounce', 'unsubscribe', 'not_interested'].includes(detail.ai_category)
             }

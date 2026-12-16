@@ -23,6 +23,9 @@ function parseRedisConnection(urlStr: string): { host: string; port: number; pas
   };
 }
 
+// A tick that outlives its interval must not run twice nor take every slot.
+const running = new Set<string>();
+
 let lastHeartbeat = new Date().toISOString();
 const counters = {
   campaignSends: 0,
@@ -49,7 +52,19 @@ async function start(): Promise<void> {
     'overb2b-engine',
     async (job) => {
       lastHeartbeat = new Date().toISOString();
-      switch (job.name) {
+      if (running.has(job.name)) return { skipped: true };
+      running.add(job.name);
+      try {
+        return await run(job.name);
+      } finally {
+        running.delete(job.name);
+      }
+    },
+    { connection, concurrency: 5 },
+  );
+
+  async function run(name: string) {
+      switch (name) {
         case 'campaign-tick': {
           await runMailboxMaintenance();
           const sent = await processDueCampaignSends(15);
@@ -78,11 +93,9 @@ async function start(): Promise<void> {
           return { warmed };
         }
         default:
-          return { ignored: job.name };
+          return { ignored: name };
       }
-    },
-    { connection, concurrency: 2 },
-  );
+  }
 
   worker.on('failed', (job, err) => {
     console.error(`[OverB2B Worker] Job ${job?.name} falhou:`, err.message);

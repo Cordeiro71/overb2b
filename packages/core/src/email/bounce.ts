@@ -50,6 +50,9 @@ const SOFT_BOUNCE_PATTERNS = [
   /caixa postal cheia/i,
 ];
 
+// A full mailbox exists. It must never enter the permanent suppression list.
+const FULL_MAILBOX = /mailbox (?:is )?full|quota exceeded|over ?quota|caixa postal cheia|\b[45]\.2\.2\b/i;
+
 const OOO_PATTERNS = [
   /out of (the )?office/i,
   /automatic reply/i,
@@ -73,22 +76,29 @@ export function analyzeInboundEmail(input: {
   const fromLower = input.fromEmail.toLowerCase();
   const combined = `${input.subject}\n${input.bodyText}`;
 
-  const fromLooksBounce = BOUNCE_SENDERS.some((s) => fromLower.includes(s));
-  const matchesHard = HARD_BOUNCE_PATTERNS.some((rx) => rx.test(combined));
-  const matchesSoft = SOFT_BOUNCE_PATTERNS.some((rx) => rx.test(combined));
+  // Only a delivery agent can report a bounce. People write "550 funcionários" and "450 reais".
+  const isReport =
+    BOUNCE_SENDERS.some((s) => fromLower.includes(s)) ||
+    /report-type="?delivery-status/i.test(input.headers?.['content-type'] || '') ||
+    Boolean(input.headers?.['x-failed-recipients']) ||
+    /^Final-Recipient:\s*rfc822;/im.test(input.bodyText);
 
-  if (fromLooksBounce || matchesHard || matchesSoft) {
+  if (isReport) {
+    const full = FULL_MAILBOX.test(combined);
+    const matchesHard = !full && HARD_BOUNCE_PATTERNS.some((rx) => rx.test(combined));
+    const matchesSoft = full || SOFT_BOUNCE_PATTERNS.some((rx) => rx.test(combined));
     const recipientMatch =
+      input.headers?.['x-failed-recipients']?.match(/([^\s<>,]+@[^\s<>,]+)/) ||
       combined.match(/Final-Recipient:\s*rfc822;\s*([^\s<>]+)/i) ||
       combined.match(/Original-Recipient:\s*rfc822;\s*([^\s<>]+)/i) ||
       combined.match(/(?:to|para)\s+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i);
 
     return {
       isBounce: true,
-      isHardBounce: matchesHard || (fromLooksBounce && !matchesSoft),
+      isHardBounce: matchesHard || !matchesSoft,
       isOutOfOffice: false,
       failedRecipient: recipientMatch?.[1]?.toLowerCase() ?? null,
-      reason: matchesHard ? 'hard_bounce' : 'soft_bounce',
+      reason: matchesHard || !matchesSoft ? 'hard_bounce' : 'soft_bounce',
     };
   }
 

@@ -5,6 +5,7 @@ import {
   lookupMxProvider,
   parseLeadsCsv,
   query,
+  withTransaction,
   type MxLookupResult,
 } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
@@ -87,19 +88,20 @@ export async function POST(req: Request) {
     // Deduplicate DNS MX lookups by unique domain for speed
     const mxCache = new Map<string, MxLookupResult>();
     if (body.runMxDetection) {
-      const uniqueDomains = Array.from(
-        new Set(parsed.valid.map((r) => extractDomainFromEmail(r.email))),
-      ).slice(0, 200);
-
-      // Process in batches of 15 concurrent DNS lookups
-      for (let i = 0; i < uniqueDomains.length; i += 15) {
-        const chunk = uniqueDomains.slice(i, i + 15);
-        const results = await Promise.all(chunk.map((d) => lookupMxProvider(d)));
-        results.forEach((r) => mxCache.set(r.domain, r));
-      }
+      const uniqueDomains = Array.from(new Set(parsed.valid.map((r) => extractDomainFromEmail(r.email))));
+      // A fixed number of workers and a deadline. Domains left out stay pending and are read at validation.
+      const deadline = Date.now() + 20_000;
+      await Promise.all(
+        Array.from({ length: 40 }, async () => {
+          for (let d = uniqueDomains.pop(); d && Date.now() < deadline; d = uniqueDomains.pop()) {
+            const r = await lookupMxProvider(d);
+            mxCache.set(r.domain, r);
+          }
+        }),
+      );
     }
 
-    const importedIds: string[] = [];
+    const rows: object[] = [];
     let suppressed = 0;
     const mxCounts: Record<string, number> = { google: 0, microsoft: 0, zoho: 0, other: 0, unknown: 0 };
 
@@ -115,11 +117,35 @@ export async function POST(req: Request) {
       const validationStatus = mx ? (mx.mxHost ? 'pending' : 'invalid') : 'pending';
       mxCounts[mxProvider] = (mxCounts[mxProvider] || 0) + 1;
 
-      const saved = await query<{ id: string }>(
-        `insert into leads (
+      rows.push({
+        email: row.email,
+        first_name: row.firstName,
+        last_name: row.lastName,
+        company: row.company,
+        role_title: row.roleTitle,
+        website: row.website,
+        phone: row.phone,
+        custom_vars: row.customVars,
+        mx_host: mx?.mxHost ?? null,
+        mx_provider: mxProvider,
+        validation_status: validationStatus,
+        checked: Boolean(mx),
+      });
+    }
+
+    // One statement per thousand rows. One per contact took seconds and left half imports behind.
+    const importedIds = await withTransaction(async (tx) => {
+      const ids: string[] = [];
+      for (let i = 0; i < rows.length; i += 1000) {
+        const saved = await tx.query<{ id: string }>(
+          `insert into leads (
            organization_id, client_id, email, first_name, last_name, company, role_title, website, phone,
            custom_vars, mx_host, mx_provider, validation_status, validation_provider, validated_at, imported_at
-         ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, $14, $15, now())
+         ) select $1, $2, r.email, r.first_name, r.last_name, r.company, r.role_title, r.website, r.phone,
+             r.custom_vars, r.mx_host, r.mx_provider, r.validation_status,
+             case when r.checked then 'native_dns' end, case when r.checked then now() end, now()
+         from jsonb_to_recordset($3::jsonb) as r(email text, first_name text, last_name text, company text, role_title text,
+           website text, phone text, custom_vars jsonb, mx_host text, mx_provider text, validation_status text, checked boolean)
          on conflict (organization_id, client_id, lower(email))
          do update set
            imported_at = now(),
@@ -133,26 +159,12 @@ export async function POST(req: Request) {
            mx_host = coalesce(excluded.mx_host, leads.mx_host),
            mx_provider = case when excluded.mx_provider <> 'unknown' then excluded.mx_provider else leads.mx_provider end,
            updated_at = now() returning id`,
-        [
-          session.organizationId,
-          body.clientId,
-          row.email,
-          row.firstName,
-          row.lastName,
-          row.company,
-          row.roleTitle,
-          row.website,
-          row.phone,
-          JSON.stringify(row.customVars),
-          mx?.mxHost ?? null,
-          mxProvider,
-          validationStatus,
-          mx ? 'native_dns' : null,
-          mx ? new Date().toISOString() : null,
-        ],
-      );
-      importedIds.push(saved.rows[0].id);
-    }
+          [session.organizationId, body.clientId, JSON.stringify(rows.slice(i, i + 1000))],
+        );
+        ids.push(...saved.rows.map((r) => r.id));
+      }
+      return ids;
+    });
 
     await enrollImports(session.organizationId, importedIds);
 

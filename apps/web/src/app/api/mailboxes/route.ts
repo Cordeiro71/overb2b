@@ -8,7 +8,8 @@ import {
   syncMailboxToInstantlyWarmup,
   type MailboxCredentials,
 } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
+import { assertPublicMailHost } from '@/lib/mail-host';
 import { getOrgSettings } from '@/lib/org-settings';
 
 const createMailboxSchema = z.object({
@@ -54,15 +55,16 @@ export async function GET(req: Request) {
          m.status, m.warmup_enabled, m.warmup_mode, m.warmup_started_at,
          m.warmup_daily_target, m.warmup_ramp_per_day, m.warmup_sent_today, m.warmup_score,
          m.is_seed_pool, m.dns_health, m.dns_score, m.dns_checked_at,
-         m.last_sent_at, m.last_synced_at, m.last_error, m.created_at
+         m.last_sent_at, m.last_synced_at, m.last_error, m.created_at,
+         (select count(*)::int from outreach_dispatches d where d.mailbox_id=m.id and d.sent_at is null and d.uncertain_at is not null) unconfirmed
        from mailboxes m
        left join clients c on c.id = m.client_id
-       where m.organization_id = $1 ${clientClause}
+       where m.organization_id = $1 and m.archived_at is null ${clientClause}
        order by m.created_at desc`,
       params,
     );
 
-    return Response.json({ mailboxes: res.rows });
+    return Response.json({ mailboxes: res.rows, canManage: session.role !== 'member' });
   } catch (err) {
     return handleApiError(err);
   }
@@ -70,7 +72,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const body = createMailboxSchema.parse(await req.json());
     if (
       body.clientId &&
@@ -84,6 +86,19 @@ export async function POST(req: Request) {
       return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     const email = body.email.trim().toLowerCase();
     const domain = extractDomainFromEmail(email);
+    await assertPublicMailHost(body.smtpHost, body.imapHost);
+    if (
+      (
+        await query(
+          'select 1 from mailboxes where organization_id=$1 and lower(email)=$2 and archived_at is null',
+          [session.organizationId, email],
+        )
+      ).rowCount
+    )
+      return Response.json(
+        { error: 'Esta caixa já está conectada. Use Editar para trocar a senha ou o cliente.' },
+        { status: 409 },
+      );
 
     // Run real DNS health check + MX detection automatically on creation
     const dnsReport = await checkDomainDnsHealth(domain);
@@ -119,7 +134,18 @@ export async function POST(req: Request) {
          $8, $9, $10, $11, $12,
          $13, $14, $15,
          $16::jsonb, $17, now()
-       ) returning id, email, domain, display_name, provider, mx_group, status, dns_score, dns_health`,
+       )
+       -- Connecting a removed mailbox again brings its conversations back.
+       on conflict (organization_id, lower(email)) do update set
+         client_id=excluded.client_id, display_name=excluded.display_name, provider=excluded.provider,
+         mx_group=excluded.mx_group, credentials_enc=excluded.credentials_enc, daily_limit=excluded.daily_limit,
+         status=excluded.status, warmup_enabled=excluded.warmup_enabled, warmup_mode=excluded.warmup_mode,
+         warmup_daily_target=excluded.warmup_daily_target, warmup_ramp_per_day=excluded.warmup_ramp_per_day,
+         is_seed_pool=excluded.is_seed_pool, dns_health=excluded.dns_health, dns_score=excluded.dns_score,
+         dns_checked_at=now(), archived_at=null, warmup_started_at=now(), last_error=null,
+         bounce_base_sent=mailboxes.sent_total, bounce_base_bounced=mailboxes.bounced_total, bounce_rate=0, updated_at=now()
+         where mailboxes.archived_at is not null
+       returning id, email, domain, display_name, provider, mx_group, status, dns_score, dns_health`,
       [
         session.organizationId,
         body.clientId || null,

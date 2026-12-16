@@ -1,13 +1,17 @@
+import { hostname } from 'node:os';
 import { reserveDispatch } from './dispatch.js';
+import { releaseAbandoned, settleFailure } from './delivery.js';
 import {
   buildReplyHeaders,
   buildReplySubject,
   computeJitterMs,
   computeNextFollowUpDate,
   decryptJson,
+  getPool,
   isInsideSendWindow,
   mapMxProviderToGroup,
   query,
+  refreshBounceRate,
   renderColdEmail,
   withTransaction,
   type MailboxCredentials,
@@ -15,7 +19,8 @@ import {
 } from '@overb2b/core';
 import { sendPlainTextEmail } from './smtp-sender.js';
 
-const WORKER_ID = `overb2b-worker-${process.pid}`;
+// Every container runs as PID 1. The host name tells replicas apart.
+const WORKER_ID = `overb2b-worker-${hostname()}-${process.pid}`;
 const WARMUP_MIN_DAYS = Number(process.env.WARMUP_MIN_DAYS_BEFORE_CAMPAIGN || 14);
 const MAX_BOUNCE_RATE = Number(process.env.MAX_BOUNCE_RATE_PERCENT || 2.0);
 
@@ -60,40 +65,33 @@ interface CandidateMailbox {
 }
 
 /**
- * Resets daily counters at midnight UTC/local day boundary and promotes mailboxes
+ * Resets daily counters once per business day (Brasília) and promotes mailboxes
  * that completed their warmup ramp-up period with healthy bounce rates.
  */
 export async function runMailboxMaintenance(): Promise<void> {
-  // Reset sent_today / warmup_sent_today once per day when last_sent_at is from a previous UTC day
+  // The counters carry their own date. The last send says nothing about the current day.
   await query(`
     update mailboxes
-    set sent_today = 0, warmup_sent_today = 0, updated_at = now()
-    where (sent_today > 0 or warmup_sent_today > 0)
-      and coalesce(last_sent_at, updated_at)::date < current_date
+    set sent_today = 0, warmup_sent_today = 0,
+        counters_date = (now() at time zone 'America/Sao_Paulo')::date, updated_at = now()
+    where counters_date < (now() at time zone 'America/Sao_Paulo')::date
   `);
+  await releaseAbandoned();
 
-  // Auto-promote warming mailboxes to 'ready' once they pass minimum warmup days & DNS >= 75
+  // Auto-promote warming mailboxes once they pass the minimum days. An unmeasured score does not block them.
   await query(
     `update mailboxes
      set status = 'ready', updated_at = now()
      where status = 'warming'
        and warmup_started_at <= now() - ($1::int || ' days')::interval
-       and warmup_score >= 90
-       and bounce_rate < $2`,
+       and coalesce(warmup_score, 100) >= 90
+       and bounce_rate < $2
+       and archived_at is null`,
     [WARMUP_MIN_DAYS, MAX_BOUNCE_RATE],
   );
 
-  // Circuit-breaker: auto-pause any mailbox whose bounce_rate exceeds threshold (with at least 20 sends)
-  await query(
-    `update mailboxes
-     set status = 'paused_bounce',
-         last_error = 'Pausa automática: taxa de bounce acima do limite de segurança (' || bounce_rate || '%)',
-         updated_at = now()
-     where status in ('ready', 'active')
-       and sent_total >= 20
-       and bounce_rate >= $1`,
-    [MAX_BOUNCE_RATE],
-  );
+  // Circuit breaker over the window since the last reactivation.
+  await refreshBounceRate(getPool());
 }
 
 /**
@@ -225,6 +223,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
   let sentCount = 0;
 
   for (const item of claimed) {
+    let reserved: { key: string; mailboxId: string } | undefined;
     try {
       const scheduleConfig = {
         minDelayMinutes: item.min_delay_minutes,
@@ -336,6 +335,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         );
         continue;
       }
+      reserved = { key: reservation.key, mailboxId: mailbox.id };
       if (reservation.variant) {
         rendered = renderColdEmail(currentStep.subject_template, reservation.variant, vars, {
           plainTextOnly: item.plain_text_only,
@@ -451,6 +451,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
                  references_chain = $7,
                  locked_at = null,
                  locked_by = null,
+                 send_failures = 0,
                  last_error = null,
                  updated_at = now()
              where id = $1 and status in ('queued','in_progress')`,
@@ -475,6 +476,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
                  references_chain = $5,
                  locked_at = null,
                  locked_by = null,
+                 send_failures = 0,
                  last_error = null,
                  updated_at = now()
              where id = $1 and status in ('queued','in_progress')`,
@@ -501,17 +503,16 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
       sentCount += 1;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[Scheduler] Falha ao enviar para ${item.lead_email}:`, msg);
-      await query(
-        `update campaign_leads
-         set locked_at = null,
-             locked_by = null,
-             last_error = $2,
-             next_send_at = now() + interval '30 minutes',
-             updated_at = now()
-         where id = $1`,
-        [item.campaign_lead_id, msg.slice(0, 500)],
-      );
+      console.error(`[Scheduler] Falha no envio ${item.campaign_lead_id}:`, msg);
+      await settleFailure({
+        error: err,
+        ...reserved,
+        kind: 'campaign',
+        id: item.campaign_lead_id,
+        organizationId: item.organization_id,
+        clientId: item.client_id,
+        email: item.lead_email,
+      });
     }
   }
 

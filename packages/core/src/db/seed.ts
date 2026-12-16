@@ -25,7 +25,7 @@ export async function seedDemoData(): Promise<void> {
   await query(
     `insert into users (organization_id, email, name, password_hash, role)
      values ($1, 'admin@overb2b.com.br', 'Lucas Founder', $2, 'owner')`,
-    [orgId, hashPassword('OverB2B#2026')],
+    [orgId, await hashPassword('OverB2B#2026')],
   );
 
   // Two isolated agency clients

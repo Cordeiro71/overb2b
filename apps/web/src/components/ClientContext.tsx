@@ -7,6 +7,8 @@ import type { ClientOption } from '@/lib/client-options';
 type QueuePositions = Map<string, { tab: string; filter: string; position: number }>;
 interface ClientContextValue {
   ready: boolean;
+  /** Administrators change structure, credentials and sending. Members work the conversations. */
+  canManage: boolean;
   rememberView: React.MutableRefObject<QueuePositions>;
   clients: ClientOption[];
   selectedClientId: string;
@@ -16,6 +18,7 @@ interface ClientContextValue {
 
 const ClientContext = createContext<ClientContextValue>({
   ready: false,
+  canManage: false,
   rememberView: { current: new Map() },
   clients: [],
   selectedClientId: '',
@@ -26,8 +29,10 @@ const ClientContext = createContext<ClientContextValue>({
 export function ClientProvider({
   children,
   scope,
+  canManage,
   initialClients,
 }: {
+  canManage: boolean;
   children: React.ReactNode;
   scope: string;
   initialClients: ClientOption[];
@@ -78,7 +83,15 @@ export function ClientProvider({
 
   return (
     <ClientContext.Provider
-      value={{ ready, rememberView, clients, selectedClientId, setSelectedClientId, refreshClients }}
+      value={{
+        ready,
+        canManage,
+        rememberView,
+        clients,
+        selectedClientId,
+        setSelectedClientId,
+        refreshClients,
+      }}
     >
       {children}
     </ClientContext.Provider>

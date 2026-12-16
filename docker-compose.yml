@@ -141,6 +141,12 @@ services:
       OVERB2B_AI_MODEL_COPY: ${OVERB2B_AI_MODEL_COPY:-google/gemini-2.5-flash}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OVERB2B_AI_BASE_URL: ${OVERB2B_AI_BASE_URL:-https://openrouter.ai/api/v1}
+      # E-mail do sistema (convites, confirmação de cadastro e nova senha). Opcional.
+      SYSTEM_SMTP_HOST: ${SYSTEM_SMTP_HOST:-}
+      SYSTEM_SMTP_PORT: ${SYSTEM_SMTP_PORT:-587}
+      SYSTEM_SMTP_USER: ${SYSTEM_SMTP_USER:-}
+      SYSTEM_SMTP_PASSWORD: ${SYSTEM_SMTP_PASSWORD:-}
+      SYSTEM_MAIL_FROM: ${SYSTEM_MAIL_FROM:-}
       # Provedores opcionais de infraestrutura de e-mail
       MILLIONVERIFIER_API_KEY: ${MILLIONVERIFIER_API_KEY:-}
       REOON_API_KEY: ${REOON_API_KEY:-}

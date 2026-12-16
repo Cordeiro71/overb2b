@@ -1,7 +1,7 @@
 import { navigationOptions } from '@/lib/client-options';
 import { z } from 'zod';
 import { assertSafeWebhookUrl, query, SsrfBlockedError } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
 
 const createClientSchema = z.object({
   name: z.string().min(2, 'Informe o nome do cliente'),
@@ -22,7 +22,7 @@ export async function GET(req: Request) {
     const res = await query(
       `select
          c.*,
-         (select count(*)::int from mailboxes m where m.client_id = c.id) as mailbox_count,
+         (select count(*)::int from mailboxes m where m.client_id = c.id and m.archived_at is null) as mailbox_count,
          (select count(*)::int from leads l where l.client_id = c.id) as lead_count,
          (select count(*)::int from campaigns cp where cp.client_id = c.id and cp.status = 'active') as active_campaigns,
          (select count(*)::int from threads t where t.client_id = c.id and t.ai_category in ('interested', 'info_requested')) as hot_leads
@@ -39,7 +39,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const body = createClientSchema.parse(await req.json());
 
     const rawWebhook = body.alertWebhookUrl?.trim() || '';

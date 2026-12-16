@@ -35,7 +35,12 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   }
 
   return (
-    <ClientProvider key={scope} scope={scope} initialClients={clients}>
+    <ClientProvider
+      key={scope}
+      scope={scope}
+      canManage={session.role !== 'member'}
+      initialClients={clients}
+    >
       <AppShell
         user={{
           name: session.name,

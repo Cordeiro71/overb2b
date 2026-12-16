@@ -171,8 +171,9 @@ export async function GET(req: Request) {
         is_active: boolean;
         session_version: number;
         overroi_sub: string | null;
+        email_verified_at: Date | null;
       }>(
-        `select id, organization_id, email, name, role, is_active, session_version, overroi_sub
+        `select id, organization_id, email, name, role, is_active, session_version, overroi_sub, email_verified_at
          from users
          where lower(email) = $1
          limit 1`,
@@ -184,13 +185,21 @@ export async function GET(req: Request) {
         if (candidate.overroi_sub && candidate.overroi_sub !== identity.sub) {
           return redirectWithError(cfg.appUrl, '/login', 'identity_mismatch');
         }
+        // Whoever created this account never proved the address. OverRoi ID just did for this person,
+        // so any earlier password and open session stop working.
+        const unproven = candidate.email_verified_at
+          ? null
+          : await hashPassword(randomBytes(32).toString('hex'));
         await withTransaction(async (tx) => {
-          await tx.query(
+          const linked = await tx.query<{ session_version: number }>(
             `update users
-             set overroi_sub = $2, overroi_issuer = $3, updated_at = now()
-             where id = $1`,
-            [candidate.id, identity.sub, identity.issuer],
+             set overroi_sub = $2, overroi_issuer = $3, password_hash = coalesce($4, password_hash),
+                 session_version = session_version + case when $4::text is null then 0 else 1 end,
+                 email_verified_at = coalesce(email_verified_at, now()), updated_at = now()
+             where id = $1 returning session_version`,
+            [candidate.id, identity.sub, identity.issuer, unproven],
           );
+          candidate.session_version = linked.rows[0].session_version;
           if (candidate.role === 'owner') {
             await tx.query(
               `update organizations
@@ -211,7 +220,7 @@ export async function GET(req: Request) {
         `${identity.sub.replace(/[^a-z0-9]/gi, '').slice(0, 24)}@id.overroi.local`;
       const displayName = identity.name?.trim() || displayEmail.split('@')[0] || 'Usuário OverRoi';
       const orgName = `${displayName} — OverB2B`;
-      const unguessablePassword = randomBytes(32).toString('hex');
+      const passwordHash = await hashPassword(randomBytes(32).toString('hex'));
 
       userRow = await withTransaction(async (tx) => {
         const orgRes = await tx.query<{ id: string }>(
@@ -231,16 +240,17 @@ export async function GET(req: Request) {
           is_active: boolean;
           session_version: number;
         }>(
-          `insert into users (organization_id, email, name, password_hash, role, overroi_sub, overroi_issuer)
-           values ($1, $2, $3, $4, 'owner', $5, $6)
+          `insert into users (organization_id, email, name, password_hash, role, overroi_sub, overroi_issuer, email_verified_at)
+           values ($1, $2, $3, $4, 'owner', $5, $6, case when $7::boolean then now() end)
            returning id, organization_id, email, name, role, is_active, session_version`,
           [
             orgId,
             displayEmail,
             displayName,
-            hashPassword(unguessablePassword),
+            passwordHash,
             identity.sub,
             identity.issuer,
+            Boolean(identity.email && identity.emailVerified),
           ],
         );
 
@@ -281,7 +291,10 @@ export async function GET(req: Request) {
       console.warn(`[OverRoi OIDC] Callback recusado: ${err.code}`);
       return redirectWithError(cfg.appUrl, errorBasePath, err.code);
     }
-    console.error('[OverRoi OIDC] Erro inesperado no callback:', err instanceof Error ? err.message : err);
+    console.error(
+      '[OverRoi OIDC] Erro inesperado no callback:',
+      err instanceof Error ? err.message : err,
+    );
     return redirectWithError(cfg.appUrl, errorBasePath, 'unavailable');
   }
 }

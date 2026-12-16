@@ -1,7 +1,9 @@
 'use client';
 import { CampaignNav } from '@/components/SectionNav';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { send, sources, useData, warmData } from '@/lib/data';
 import { Review } from '@/components/commercial/Review';
 import StudyPanel from '@/components/commercial/Study';
 import Link from 'next/link';
@@ -30,45 +32,50 @@ interface CampaignRow {
 }
 
 export default function CampaignsPage() {
-  const { selectedClientId } = useClientScope();
+  const { selectedClientId, canManage } = useClientScope();
+  const {
+    data,
+    error,
+    reload: load,
+  } = useData<{ campaigns: CampaignRow[] }>(sources.campaigns(selectedClientId), { every: 60_000 });
+  const campaigns = data?.campaigns || [];
+  const router = useRouter();
+  const prepare = (id: string) => {
+    router.prefetch('/campaigns/' + id);
+    void warmData(['/api/campaigns/' + id]);
+  };
   const [review, setReview] = useState<{ campaign: CampaignRow; activate: boolean }>();
-  const [campaigns, setCampaigns] = useState<CampaignRow[]>([]);
-  const [loading, setLoading] = useState(true);
   const [banner, setBanner] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const qs = selectedClientId ? `?clientId=${selectedClientId}` : '';
-      const res = await fetch(`/api/campaigns${qs}`);
-      const data = (await res.json()) as { campaigns: CampaignRow[] };
-      setCampaigns(data.campaigns || []);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedClientId]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   async function toggleStatus(c: CampaignRow) {
     if (c.status !== 'active') {
       setReview({ campaign: c, activate: true });
       return;
     }
-    const nextStatus = 'paused';
-    await fetch(`/api/campaigns/${c.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: nextStatus }),
-    });
+    try {
+      await send(`/api/campaigns/${c.id}`, 'PATCH', { status: 'paused' });
+      setBanner(c.name + ' pausada.');
+    } catch (e) {
+      setBanner((e as Error).message);
+    }
     await load();
   }
 
-  async function deleteCampaign(id: string) {
-    if (!confirm('Excluir esta campanha?')) return;
-    await fetch(`/api/campaigns/${id}`, { method: 'DELETE' });
+  async function deleteCampaign(c: CampaignRow) {
+    if (
+      !confirm(
+        'Excluir ' +
+          c.name +
+          '? Se ela já enviou mensagens, será encerrada e o histórico continuará disponível.',
+      )
+    )
+      return;
+    try {
+      const r = await send<{ completed?: boolean }>(`/api/campaigns/${c.id}`, 'DELETE');
+      setBanner(c.name + (r.completed ? ' encerrada. O histórico continua disponível.' : ' excluída.'));
+    } catch (e) {
+      setBanner((e as Error).message);
+    }
     await load();
   }
 
@@ -102,7 +109,11 @@ export default function CampaignsPage() {
         </div>
       )}
 
-      {loading ? (
+      {error ? (
+        <button className="text-sm text-danger" onClick={load}>
+          {error}
+        </button>
+      ) : !data ? (
         <div className="space-y-3">
           {[1, 2].map((i) => (
             <div key={i} className="h-32 animate-pulse bg-line" />
@@ -127,7 +138,11 @@ export default function CampaignsPage() {
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-bold text-ink">{c.name}</h3>
+                      <h3 className="text-base font-bold text-ink">
+                        <Link className="hover:underline" prefetch={false} onMouseEnter={() => prepare(c.id)} onFocus={() => prepare(c.id)} href={'/campaigns/' + c.id}>
+                          {c.name}
+                        </Link>
+                      </h3>
                       <Badge
                         variant={
                           c.status === 'active'
@@ -169,41 +184,43 @@ export default function CampaignsPage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      onClick={() => setReview({ campaign: c, activate: false })}
-                      className="inline-flex items-center gap-1.5 border border-line px-3 py-1.5 text-xs font-semibold text-copy hover:bg-canvas"
-                      title="Inscrever novos leads válidos do cliente"
-                    >
-                      <UserPlus className="h-3.5 w-3.5" />
-                      Inscrever contatos
-                    </button>
-                    <button
-                      onClick={() => toggleStatus(c)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white ${
-                        c.status === 'active'
-                          ? 'bg-warning hover:bg-warning'
-                          : 'bg-accent hover:bg-accent'
-                      }`}
-                    >
-                      {c.status === 'active' ? (
-                        <>
-                          <Pause className="h-3.5 w-3.5" /> Pausar
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-3.5 w-3.5" /> Revisar e ativar
-                        </>
-                      )}
-                    </button>
-                    <button
-                      aria-label={`Excluir campanha ${c.name}`}
-                      onClick={() => deleteCampaign(c.id)}
-                      className="border border-line p-1.5 text-muted hover:border-line hover:bg-negative hover:text-danger"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
+                  {canManage && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => setReview({ campaign: c, activate: false })}
+                        className="inline-flex items-center gap-1.5 border border-line px-3 py-1.5 text-xs font-semibold text-copy hover:bg-canvas"
+                        title="Inscrever novos leads válidos do cliente"
+                      >
+                        <UserPlus className="h-3.5 w-3.5" />
+                        Inscrever contatos
+                      </button>
+                      <button
+                        onClick={() => toggleStatus(c)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white ${
+                          c.status === 'active'
+                            ? 'bg-warning hover:bg-warning'
+                            : 'bg-accent hover:bg-accent'
+                        }`}
+                      >
+                        {c.status === 'active' ? (
+                          <>
+                            <Pause className="h-3.5 w-3.5" /> Pausar
+                          </>
+                        ) : (
+                          <>
+                            <Play className="h-3.5 w-3.5" /> Revisar e ativar
+                          </>
+                        )}
+                      </button>
+                      <button
+                        aria-label={`Excluir campanha ${c.name}`}
+                        onClick={() => deleteCampaign(c)}
+                        className="border border-line p-1.5 text-muted hover:border-line hover:bg-negative hover:text-danger"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-4 bg-soft p-4 text-xs">

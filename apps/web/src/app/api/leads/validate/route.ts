@@ -1,7 +1,7 @@
 import { enrollImports } from '@/lib/enroll-imports';
 import { z } from 'zod';
 import { lookupMxProvider, query, verifyEmailAddress } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin } from '@/lib/auth';
 import { getOrgSettings } from '@/lib/org-settings';
 
 const validateSchema = z.object({
@@ -11,7 +11,7 @@ const validateSchema = z.object({
 
 export async function POST(req: Request) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const body = validateSchema.parse(await req.json().catch(() => ({})));
     const settings = await getOrgSettings(session.organizationId);
 

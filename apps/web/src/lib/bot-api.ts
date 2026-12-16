@@ -411,7 +411,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
         `select id, client_id, email, display_name, domain, provider, mx_group, status,
                 daily_limit, sent_today, sent_total, bounce_rate, dns_score, warmup_enabled, warmup_score
          from mailboxes
-         where organization_id = $1
+         where organization_id = $1 and archived_at is null
            and ($2::bigint is null or client_id = $2)
            and ($3::text is null or status = $3)
          order by created_at desc

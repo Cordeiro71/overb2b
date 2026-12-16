@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { eventKey, withTransaction } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, HttpError, requireSession } from '@/lib/auth';
 
 const decision = z.object({
   preview: z.boolean(),
@@ -33,6 +33,8 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
         args,
       );
       if (!c) return fail('Campanha ou cliente indisponível.', 404);
+      if (session.role === 'member' && (d.activate || c.status === 'active'))
+        return fail('Liberar envios exige acesso de administrador.', 403);
       const { rows: steps } = await tx.query(
         'select * from campaign_steps where campaign_id=$1 order by step_order',
         [id],
@@ -80,7 +82,8 @@ export async function POST(req: Request, context: { params: Promise<{ id: string
      select $1,id,1,'queued',now() from outreach_eligible where organization_id=$2 and client_id=$3 and id=any($4::bigint[]) on conflict do nothing`,
         [...args, ids],
       );
-      if (enrolled.rowCount !== ids.length) throw new Error('Público alterado durante a revisão');
+      if (enrolled.rowCount !== ids.length)
+        throw new HttpError('O público mudou durante a revisão. Revise novamente.', 409);
       if (d.activate)
         await tx.query("update campaigns set status='active',updated_at=now() where id=$1", [id]);
       return Response.json({ enrolled: ids.length, active: d.activate || c.status === 'active' });

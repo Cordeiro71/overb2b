@@ -1,4 +1,5 @@
 import { analyzeInboundEmail } from '../email/bounce.js';
+import { isOptOut, ownText } from '../recovery/signals.js';
 import {
   runRoutedAiCompletion,
   type AiCallContext,
@@ -86,13 +87,12 @@ export function heuristicTriage(subject: string, bodyText: string, fromEmail: st
     };
   }
 
-  const text = `${subject}\n${bodyText}`.toLowerCase();
+  // Judge what the person wrote. The quoted original and its subject are our own words.
+  const own = ownText(bodyText);
+  const text = (own || subject).toLowerCase();
 
-  if (
-    /(descadastr|remover|retirar|não me envie|nao me envie|unsubscribe|remove me|stop emailing|lgpd|pare de enviar)/i.test(
-      text,
-    )
-  ) {
+  // An opt-out blocks the address for good, so loose words such as "remover" or "LGPD" are not enough.
+  if (isOptOut(own)) {
     return {
       category: 'unsubscribe',
       confidence: 0.94,

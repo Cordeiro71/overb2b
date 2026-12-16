@@ -1,9 +1,10 @@
 'use client';
 import { ClientNav } from '@/components/SectionNav';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { send, useData } from '@/lib/data';
 import Link from 'next/link';
-import { Building2, Globe, Plus, Trash2 } from 'lucide-react';
+import { Archive, Building2, Globe, Plus } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { Badge, Modal } from '@/components/ui';
 
@@ -30,9 +31,13 @@ const ICP_LABELS: Record<string, string> = {
 };
 
 export default function ClientsPage() {
-  const { setSelectedClientId, refreshClients } = useClientScope();
-  const [clients, setClients] = useState<ClientRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { setSelectedClientId, refreshClients, canManage } = useClientScope();
+  const { data, error: failed, reload: load } = useData<{ clients: ClientRecord[] }>('/api/clients');
+  const [archived, showArchived] = useState(false);
+  const all = data?.clients || [];
+  const clients = all.filter((c) => (c.status === 'archived') === archived);
+  const hidden = all.filter((c) => c.status === 'archived').length;
+  const [notice, say] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
 
   const [name, setName] = useState('');
@@ -56,21 +61,6 @@ export default function ClientsPage() {
     setError('');
     setModalOpen(true);
   }
-  async function load() {
-    setLoading(true);
-    try {
-      const res = await fetch('/api/clients');
-      const data = (await res.json()) as { clients: ClientRecord[] };
-      setClients(data.clients || []);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    load();
-  }, []);
-
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -105,9 +95,30 @@ export default function ClientsPage() {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (!confirm('Remover este cliente e todas as suas campanhas/leads?')) return;
-    await fetch(`/api/clients/${id}`, { method: 'DELETE' });
+  async function handleDelete(c: ClientRecord) {
+    if (
+      !confirm(
+        'Arquivar ' +
+          c.name +
+          '? As campanhas e os fluxos são pausados. Contatos, conversas e resultados ficam guardados.',
+      )
+    )
+      return;
+    try {
+      const r = await send<{ deleted?: boolean }>(`/api/clients/${c.id}`, 'DELETE');
+      say(c.name + (r.deleted ? ' excluído.' : ' arquivado.'));
+    } catch (e) {
+      say((e as Error).message);
+    }
+    await Promise.all([load(), refreshClients()]);
+  }
+  async function restore(c: ClientRecord) {
+    try {
+      await send(`/api/clients/${c.id}`, 'PATCH', { status: 'active' });
+      say(c.name + ' reativado. As campanhas continuam pausadas até você ativar.');
+    } catch (e) {
+      say((e as Error).message);
+    }
     await Promise.all([load(), refreshClients()]);
   }
 
@@ -117,14 +128,31 @@ export default function ClientsPage() {
         <div>
           <h1 className="page-title">Clientes</h1>
         </div>
-        <button onClick={() => openClient()} className="btn">
-          <Plus className="h-4 w-4" />
-          Novo cliente
-        </button>
+        {canManage && (
+          <button onClick={() => openClient()} className="btn">
+            <Plus className="h-4 w-4" />
+            Novo cliente
+          </button>
+        )}
       </div>
       <ClientNav />
+      {notice && (
+        <p role="status" className="bg-soft px-4 py-3 text-sm">
+          {notice}
+        </p>
+      )}
+      {(hidden > 0 || archived) && (
+        <button className="text-sm text-accent" onClick={() => showArchived(!archived)}>
+          {archived ? 'Ver clientes ativos' : 'Ver arquivados (' + hidden + ')'}
+        </button>
+      )}
+      {failed && (
+        <button className="block text-sm text-danger" onClick={load}>
+          {failed}
+        </button>
+      )}
 
-      {loading ? (
+      {!data ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {[1, 2, 3].map((i) => (
             <div key={i} className="h-48 animate-pulse bg-line" />
@@ -133,7 +161,9 @@ export default function ClientsPage() {
       ) : clients.length === 0 ? (
         <div className="border border-dashed border-rule bg-white p-12 text-center">
           <Building2 className="mx-auto h-10 w-10 text-muted" />
-          <p className="mt-3 text-sm font-medium text-copy">Nenhum cliente cadastrado ainda</p>
+          <p className="mt-3 text-sm font-medium text-copy">
+            {archived ? 'Nenhum cliente arquivado' : 'Nenhum cliente cadastrado ainda'}
+          </p>
           <p className="mt-1 text-xs text-muted">
             Crie seu primeiro cliente ou workspace interno para conectar caixas e importar leads.
           </p>
@@ -153,7 +183,7 @@ export default function ClientsPage() {
                     )}
                   </div>
                   <Badge variant={c.status === 'active' ? 'success' : 'neutral'}>
-                    {c.status === 'active' ? 'Ativo' : c.status}
+                    {c.status === 'active' ? 'Ativo' : c.status === 'archived' ? 'Arquivado' : 'Pausado'}
                   </Badge>
                 </div>
 
@@ -192,9 +222,11 @@ export default function ClientsPage() {
                 >
                   Hoje
                 </Link>
-                <button className="text-xs font-semibold" onClick={() => openClient(c)}>
-                  Editar
-                </button>
+                {canManage && (
+                  <button className="text-xs font-semibold" onClick={() => openClient(c)}>
+                    Editar
+                  </button>
+                )}
                 <Link
                   className="text-xs font-semibold"
                   onClick={() => setSelectedClientId(c.id)}
@@ -202,13 +234,21 @@ export default function ClientsPage() {
                 >
                   Preferências
                 </Link>
-                <button
-                  onClick={() => handleDelete(c.id)}
-                  className="p-1 text-muted hover:bg-negative hover:text-danger"
-                  title="Excluir cliente"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </button>
+                {canManage &&
+                  (c.status === 'archived' ? (
+                    <button className="text-xs font-semibold text-accent" onClick={() => restore(c)}>
+                      Reativar
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleDelete(c)}
+                      className="p-1 text-muted hover:bg-negative hover:text-danger"
+                      title="Arquivar cliente"
+                      aria-label={'Arquivar ' + c.name}
+                    >
+                      <Archive className="h-4 w-4" />
+                    </button>
+                  ))}
               </div>
             </div>
           ))}

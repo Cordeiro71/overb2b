@@ -9,6 +9,8 @@ import { Brand } from './Brand';
 
 interface AccessProps {
   register?: boolean;
+  /** Replaces the sign-in texts for password and invitation pages. */
+  copy?: { title: string; text: string; action: string; busy: string };
   oidcEnabled: boolean;
   oidcConfigured: boolean;
   href: string;
@@ -51,6 +53,7 @@ function Trace() {
 
 export function Access({
   register,
+  copy,
   oidcEnabled,
   oidcConfigured,
   href,
@@ -77,11 +80,12 @@ export function Access({
       </aside>
       <section>
         <div className="access-form">
-          <h1>{register ? 'Criar organização' : 'Entrar no OverB2B'}</h1>
+          <h1>{copy?.title || (register ? 'Criar organização' : 'Entrar no OverB2B')}</h1>
           <p>
-            {register
-              ? 'Crie um espaço para gerenciar seus clientes.'
-              : 'Acesse sua conta para continuar.'}
+            {copy?.text ||
+              (register
+                ? 'Crie um espaço para gerenciar seus clientes.'
+                : 'Acesse sua conta para continuar.')}
           </p>
           {error && (
             <p role="alert" className="mb-5 text-sm text-danger">
@@ -90,29 +94,36 @@ export function Access({
           )}
           {sso && <OverRoiIdButton theme="light" divider href={href} />}
           {oidcEnabled && !oidcConfigured && (
-            <p className="mb-5 text-sm text-warning">
-              OverRoi ID ainda não configurado. Use seu e-mail.
-            </p>
+            <p className="mb-5 text-sm text-warning">OverRoi ID ainda não configurado. Use seu e-mail.</p>
           )}
           <form onSubmit={onSubmit}>
             {children}
             <button type="submit" className={sso ? 'btn secondary' : 'btn'} disabled={loading}>
-              {register
+              {copy
                 ? loading
-                  ? 'Criando organização…'
-                  : 'Criar com e-mail'
-                : loading
-                  ? 'Entrando…'
-                  : 'Entrar com e-mail'}
+                  ? copy.busy
+                  : copy.action
+                : register
+                  ? loading
+                    ? 'Criando organização…'
+                    : 'Criar com e-mail'
+                  : loading
+                    ? 'Entrando…'
+                    : 'Entrar com e-mail'}
               <ArrowRight />
             </button>
           </form>
           <div className="mt-7 text-sm text-muted">
-            {register ? 'Já tem uma conta?' : 'Ainda não tem conta?'}{' '}
-            <Link href={register ? '/login' : '/register'}>
-              {register ? 'Entrar' : 'Criar organização'}
+            {copy || register ? 'Já tem uma conta?' : 'Ainda não tem conta?'}{' '}
+            <Link href={copy || register ? '/login' : '/register'}>
+              {copy || register ? 'Entrar' : 'Criar organização'}
             </Link>
           </div>
+          {!copy && !register && (
+            <div className="mt-3 text-sm text-muted">
+              <Link href="/reset">Esqueci minha senha</Link>
+            </div>
+          )}
         </div>
       </section>
     </main>

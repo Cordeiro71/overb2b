@@ -3,6 +3,7 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import { Access, AccessField } from '@/components/Access';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { clearData } from '@/lib/data';
 
 const OVERROI_ERROR_MESSAGES: Record<string, string> = {
   account_blocked: 'Sua conta está bloqueada no OverRoi ID. Entre em contato com o suporte.',
@@ -33,6 +34,8 @@ function LoginFormInner({ oidcEnabled, oidcConfigured }: LoginClientProps) {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (searchParams.get('verify') === 'expired')
+      setError('O link de confirmação expirou. Entre com sua senha para continuar.');
     const code = searchParams.get('overroi_error');
     if (code) {
       setError(OVERROI_ERROR_MESSAGES[code] || 'Não foi possível concluir a entrada pelo OverRoi ID.');
@@ -54,9 +57,10 @@ function LoginFormInner({ oidcEnabled, oidcConfigured }: LoginClientProps) {
         setError(data.error || 'Não foi possível entrar.');
         return;
       }
+      // Pages kept from another person must not survive a new sign-in.
+      clearData();
       const market = nextParam === '/companies/market' || nextParam?.startsWith('/companies/market?');
       router.push(market && nextParam ? nextParam : '/dashboard');
-      router.refresh();
     } catch {
       setError('Erro de conexão com o servidor.');
     } finally {

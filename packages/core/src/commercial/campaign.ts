@@ -16,7 +16,7 @@ export async function campaignStudy(org: string, client: string, campaign: strin
   if (!c) return null;
   const { rows: boxes } = await query(
     `select m.id,m.mx_group,m.daily_limit,m.sent_today,m.last_sent_at,
-   exists(select 1 from outreach_dispatches where mailbox_id=m.id and sent_at is null) pending,
+   exists(select 1 from outreach_dispatches where mailbox_id=m.id and sent_at is null and uncertain_at is null) pending,
    (select count(*)::int from campaign_mailboxes cm2 join campaigns c2 on c2.id=cm2.campaign_id
     where cm2.mailbox_id=m.id and c2.id<>$3 and c2.status='active') shared
    from campaign_mailboxes cm join mailboxes m on m.id=cm.mailbox_id

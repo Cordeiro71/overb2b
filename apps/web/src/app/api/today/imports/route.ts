@@ -38,7 +38,7 @@ export async function GET(request: Request) {
       query(
         `select m.id,m.client_id,c.name,m.email,c.recovery_paused from mailboxes m
         join clients c on c.id=m.client_id and c.organization_id=m.organization_id
-        where m.organization_id=$1 and ($2::bigint is null or m.client_id=$2) and c.status='active'
+        where m.organization_id=$1 and ($2::bigint is null or m.client_id=$2) and c.status='active' and m.archived_at is null
         order by c.name,m.email`,
         args,
       ),

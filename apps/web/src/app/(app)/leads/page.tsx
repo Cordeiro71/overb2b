@@ -2,7 +2,8 @@
 import NewContact from '@/components/commercial/NewContact';
 import { CompanyNav } from '@/components/SectionNav';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState } from 'react';
+import { send, useData, useSettled } from '@/lib/data';
 import { Ban, Search, ShieldCheck } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { Badge, Metric, Modal, MxBadge } from '@/components/ui';
@@ -46,12 +47,29 @@ const leadLabels: Record<string, string> = {
 };
 
 export default function LeadsPage() {
-  const { clients, selectedClientId } = useClientScope();
-  const [leads, setLeads] = useState<LeadRow[]>([]);
-  const [summary, setSummary] = useState<LeadsSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { clients, selectedClientId, canManage } = useClientScope();
   const [search, setSearch] = useState('');
+  const term = useSettled(search.trim());
   const [mxFilter, setMxFilter] = useState('');
+  const [validation, setValidation] = useState('');
+  const [page, turn] = useState(1);
+  useEffect(() => turn(1), [term, mxFilter, validation, selectedClientId]);
+  const qs = new URLSearchParams({ page: String(page) });
+  if (selectedClientId) qs.set('clientId', selectedClientId);
+  if (mxFilter) qs.set('mxProvider', mxFilter);
+  if (validation) qs.set('validationStatus', validation);
+  if (term) qs.set('q', term);
+  const {
+    data,
+    error,
+    reload: load,
+  } = useData<{ leads: LeadRow[]; summary: LeadsSummary; more: boolean }>('/api/leads?' + qs);
+  // Keep the totals on screen while the next result arrives.
+  const [summary, setSummary] = useState<LeadsSummary | null>(null);
+  useEffect(() => {
+    if (data) setSummary(data.summary);
+  }, [data]);
+  const leads = data?.leads || [];
 
   const [add, show] = useState(false);
   useEffect(() => {
@@ -65,27 +83,6 @@ export default function LeadsPage() {
   const [suppItems, setSuppItems] = useState<
     Array<{ id: string; email: string; client_name: string | null; reason: string; created_at: string }>
   >([]);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const qs = new URLSearchParams();
-      if (selectedClientId) qs.set('clientId', selectedClientId);
-      if (mxFilter) qs.set('mxProvider', mxFilter);
-      if (search.trim()) qs.set('q', search.trim());
-
-      const res = await fetch(`/api/leads?${qs.toString()}`);
-      const data = (await res.json()) as { leads: LeadRow[]; summary: LeadsSummary };
-      setLeads(data.leads || []);
-      setSummary(data.summary || null);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedClientId, mxFilter, search]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
 
   async function handleValidatePending() {
     if (
@@ -137,11 +134,16 @@ export default function LeadsPage() {
 
   async function addSuppression(e: React.FormEvent) {
     e.preventDefault();
-    await fetch('/api/leads/suppression', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: suppEmail, clientId: selectedClientId || null, reason: 'manual' }),
-    });
+    try {
+      await send('/api/leads/suppression', 'POST', {
+        email: suppEmail,
+        clientId: selectedClientId || null,
+        reason: 'manual',
+      });
+    } catch (e) {
+      alert((e as Error).message);
+      return;
+    }
     setSuppEmail('');
     await openSuppression();
     await load();
@@ -158,10 +160,12 @@ export default function LeadsPage() {
             <Ban className="h-4 w-4 text-danger" />
             Bloqueios
           </button>
-          <button disabled={validating} onClick={handleValidatePending} className="btn secondary">
-            <ShieldCheck className="h-4 w-4" />
-            {validating ? 'Validando...' : 'Validar pendentes'}
-          </button>
+          {canManage && (
+            <button disabled={validating} onClick={handleValidatePending} className="btn secondary">
+              <ShieldCheck className="h-4 w-4" />
+              {validating ? 'Validando…' : 'Validar pendentes'}
+            </button>
+          )}
           <button className="btn" onClick={() => show(true)}>
             Adicionar contato
           </button>
@@ -207,6 +211,19 @@ export default function LeadsPage() {
           <option value="microsoft">Apenas Microsoft 365</option>
           <option value="other">Outros / BR SMTP</option>
         </select>
+        <select
+          aria-label="Filtrar por validação"
+          value={validation}
+          onChange={(e) => setValidation(e.target.value)}
+          className="border border-line bg-white px-3 py-2 text-sm text-copy"
+        >
+          <option value="">Todas as validações</option>
+          {['valid', 'pending', 'invalid', 'risky', 'catch_all'].map((v) => (
+            <option key={v} value={v}>
+              {leadLabels[v]}
+            </option>
+          ))}
+        </select>
       </div>
 
       {/* Table */}
@@ -224,10 +241,16 @@ export default function LeadsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {loading ? (
+              {!data ? (
                 <tr>
                   <td colSpan={6} className="px-5 py-10 text-center text-muted">
-                    Carregando leads...
+                    {error ? (
+                      <button className="text-danger" onClick={load}>
+                        {error}
+                      </button>
+                    ) : (
+                      'Carregando contatos…'
+                    )}
                   </td>
                 </tr>
               ) : leads.length === 0 ? (
@@ -296,6 +319,18 @@ export default function LeadsPage() {
         </div>
       </div>
 
+      {data && (page > 1 || data.more) && (
+        <div className="flex items-center justify-between text-sm">
+          <button className="btn secondary" disabled={page === 1} onClick={() => turn(page - 1)}>
+            Anterior
+          </button>
+          <span>Página {page}</span>
+          <button className="btn secondary" disabled={!data.more} onClick={() => turn(page + 1)}>
+            Próxima
+          </button>
+        </div>
+      )}
+
       <Modal open={add} title="Adicionar contato" onClose={() => show(false)}>
         <NewContact
           key={selectedClientId}
@@ -336,7 +371,7 @@ export default function LeadsPage() {
         </form>
         <div className="max-h-72 divide-y divide-line overflow-y-auto border border-line">
           {suppItems.length === 0 ? (
-            <p className="p-6 text-center text-xs text-muted">Bloqueios vazia.</p>
+            <p className="p-6 text-center text-xs text-muted">Nenhum endereço bloqueado.</p>
           ) : (
             suppItems.map((item) => (
               <div key={item.id} className="flex items-center justify-between px-4 py-2.5 text-xs">

@@ -5,6 +5,8 @@ import {
   normalizeMessageId,
 } from '@overb2b/core';
 
+import { classifyFailure, DeliveryError } from './delivery.js';
+
 export interface SendPlainTextEmailInput {
   messageId?: string;
   fromEmail: string;
@@ -69,7 +71,23 @@ export async function sendPlainTextEmail(
     return { messageId, simulated: true };
   }
 
+  // Know whether the content left this process. It decides if a lost answer is safe to retry.
+  let handedOver = false;
+  const silent = () => {};
+  const watch = (entry: { tnx?: string }, ...parts: unknown[]) => {
+    if (entry?.tnx === 'client' && parts.some((p) => /^DATA\b/.test(String(p)))) handedOver = true;
+  };
   const transporter = nodemailer.createTransport({
+    logger: {
+      level: silent,
+      trace: silent,
+      debug: watch,
+      info: silent,
+      warn: silent,
+      error: silent,
+      fatal: silent,
+    } as never,
+    transactionLog: true,
     host: input.credentials.smtpHost,
     port: input.credentials.smtpPort,
     secure: input.credentials.smtpSecure,
@@ -98,6 +116,11 @@ export async function sendPlainTextEmail(
       messageId: normalizeMessageId(info.messageId) || messageId,
       simulated: false,
     };
+  } catch (error) {
+    throw new DeliveryError(
+      error instanceof Error ? error.message : String(error),
+      classifyFailure(error, handedOver),
+    );
   } finally {
     transporter.close();
   }

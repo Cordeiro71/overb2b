@@ -111,6 +111,7 @@ export async function reserveDispatch(
       }
     }
     const messageId = generateMessageId(ready.rows[0].sender);
+    // Serialize by the index, but let an unconfirmed delivery hold only its own contact.
     const inserted = await tx.query(
       `insert into outreach_dispatches (action_key,lead_id,mailbox_id,campaign_lead_id,run_id,smtp_message_id)
        values ($1,$2,$3,$4,$5,$6) on conflict do nothing`,

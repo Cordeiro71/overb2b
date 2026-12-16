@@ -26,7 +26,9 @@ export async function GET(req: Request) {
     const clientId = searchParams.get('clientId');
     const mxProvider = searchParams.get('mxProvider');
     const validationStatus = searchParams.get('validationStatus');
-    const search = searchParams.get('q')?.trim();
+    const search = searchParams.get('q')?.trim().slice(0, 80);
+    const page = Math.min(5000, Math.max(1, Number(searchParams.get('page')) || 1));
+    const size = 100;
 
     const params: unknown[] = [session.organizationId];
     const clauses: string[] = ['l.organization_id = $1'];
@@ -44,24 +46,25 @@ export async function GET(req: Request) {
       clauses.push(`l.validation_status = $${params.length}`);
     }
     if (search) {
-      params.push(`%${search.toLowerCase()}%`);
+      params.push(`%${search.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`);
       clauses.push(
         `(lower(l.email) like $${params.length} or lower(coalesce(l.first_name, '')) like $${params.length} or lower(coalesce(l.company, '')) like $${params.length})`,
       );
     }
 
-    const res = await query(
-      `select l.*, c.name as client_name, co.cnpj_root, co.outreach_paused_at
+    const listing = query(
+      `select l.id,l.client_id,l.email,l.first_name,l.last_name,l.company,l.role_title,l.mx_host,l.mx_provider,
+              l.validation_status,l.status, c.name as client_name, co.cnpj_root, co.outreach_paused_at
        from leads l
        join clients c on c.id = l.client_id and c.organization_id = l.organization_id
        left join companies co on co.id=l.company_id
        where ${clauses.join(' and ')}
-       order by l.created_at desc
-       limit 250`,
+       order by l.created_at desc, l.id desc
+       limit ${size + 1} offset ${(page - 1) * size}`,
       params,
     );
 
-    const summaryRes = await query(
+    const summary = query(
       `select
          count(*)::int as total,
          count(*) filter (where mx_provider = 'google')::int as google_count,
@@ -75,8 +78,10 @@ export async function GET(req: Request) {
       clientId ? [session.organizationId, clientId] : [session.organizationId],
     );
 
+    const [res, summaryRes] = await Promise.all([listing, summary]);
     return Response.json({
-      leads: res.rows,
+      leads: res.rows.slice(0, size),
+      more: res.rows.length > size,
       summary: summaryRes.rows[0],
     });
   } catch (err) {

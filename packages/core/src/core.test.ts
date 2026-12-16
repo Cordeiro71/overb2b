@@ -14,6 +14,7 @@ import {
   generateMessageId,
   getOverRoiConfig,
   hashPassword,
+  heuristicTriage,
   isBlockedIpAddress,
   isInsideSendWindow,
   parseLeadsCsv,
@@ -41,10 +42,11 @@ test('AES-256-GCM credentials encryption round-trip and tamper rejection', () =>
   assert.throws(() => decryptJson(tampered));
 });
 
-test('scrypt password hash & verify', () => {
-  const hash = hashPassword('OverB2B#2026');
-  assert.equal(verifyPassword('OverB2B#2026', hash), true);
-  assert.equal(verifyPassword('wrong-password', hash), false);
+test('scrypt password hash & verify', async () => {
+  const hash = await hashPassword('OverB2B#2026');
+  assert.equal(await verifyPassword('OverB2B#2026', hash), true);
+  assert.equal(await verifyPassword('wrong-password', hash), false);
+  assert.equal(await verifyPassword('wrong-password', null), false);
 });
 
 test('JWT session sign & verify preserves OverRoi sub and sessionVersion', () => {
@@ -126,6 +128,40 @@ test('Bounce & Out-of-Office analysis', () => {
   });
   assert.equal(ooo.isBounce, false);
   assert.equal(ooo.isOutOfOffice, true);
+});
+
+test('people who mention numbers, LGPD or removal are never treated as bounces or opt-outs', () => {
+  for (const bodyText of [
+    'Temos 450 funcionários. Quanto custa para esse porte?',
+    'Somos 550 pessoas, quero uma proposta',
+    'Hoje isso does not exist aqui. Tenho interesse',
+    'A caixa postal cheia do Zé atrasou minha resposta, vamos conversar',
+  ]) {
+    const result = analyzeInboundEmail({ fromEmail: 'ana@empresa.com.br', subject: 'Re: Oi', bodyText });
+    assert.equal(result.isBounce, false, bodyText);
+  }
+  const kind = (body: string) => heuristicTriage('Re: Contato', body, 'ana@empresa.com.br').category;
+  assert.notEqual(kind('Vocês seguem a LGPD? Quero agendar uma reunião'), 'unsubscribe');
+  assert.notEqual(kind('Precisamos remover gargalos. Como funciona?'), 'unsubscribe');
+  assert.equal(kind('Remova meu e-mail da lista'), 'unsubscribe');
+  // The quoted original is ours and says nothing about the person.
+  assert.equal(
+    kind('Recebido.\nEm 1 de março de 2026 Lucas escreveu:\n> Vamos agendar uma reunião?'),
+    'unclassified',
+  );
+  const report = analyzeInboundEmail({
+    fromEmail: 'noreply@provedor.com',
+    subject: 'Undeliverable',
+    bodyText: 'Mailbox full',
+    headers: {
+      'content-type': 'multipart/report; report-type=delivery-status',
+      'x-failed-recipients': 'ze@empresa.com.br',
+    },
+  });
+  assert.deepEqual(
+    [report.isBounce, report.isHardBounce, report.failedRecipient],
+    [true, false, 'ze@empresa.com.br'],
+  );
 });
 
 test('RFC 5322 Threading headers', () => {
@@ -288,10 +324,7 @@ test('OverRoi Ecosystem flags default safely OFF/env and accept standard true/on
 
 test('OpenRouter AI cost calculation handles exact usage.cost, BYOK upstream cost, and token table fallback', () => {
   // Exact OpenRouter cost: US$ 0.0025 => 2500 micros
-  assert.equal(
-    calculateAiCostMicros('google/gemini-2.5-flash', 1000, 500, { cost: 0.0025 }),
-    2500,
-  );
+  assert.equal(calculateAiCostMicros('google/gemini-2.5-flash', 1000, 500, { cost: 0.0025 }), 2500);
 
   // BYOK adds upstream_inference_cost: 0.0005 + 0.0030 = 0.0035 => 3500 micros
   assert.equal(
