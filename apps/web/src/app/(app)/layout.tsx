@@ -1,6 +1,7 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { getOverRoiConfig, query } from '@overb2b/core';
+import { navigationOptions } from '@/lib/client-options';
+import { getOverRoiConfig } from '@overb2b/core';
 import { getVerifiedSession } from '@/lib/auth';
 import { resolveOverAssistOrigin } from '@/lib/overassist';
 import { ClientProvider } from '@/components/ClientContext';
@@ -20,10 +21,8 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
     redirect('/login');
   }
 
-  const orgRes = await query<{ name: string }>(`select name from organizations where id = $1`, [
-    session.organizationId,
-  ]);
-  const organizationName = orgRes.rows[0]?.name || 'OverB2B';
+  const { name: organizationName, clients } = await navigationOptions(session.organizationId);
+  const scope = session.organizationId + '-' + session.userId;
 
   const cfg = getOverRoiConfig();
   let assistOrigin: string | null = null;
@@ -36,7 +35,7 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
   }
 
   return (
-    <ClientProvider scope={session.organizationId + '-' + session.userId}>
+    <ClientProvider key={scope} scope={scope} initialClients={clients}>
       <AppShell
         user={{
           name: session.name,

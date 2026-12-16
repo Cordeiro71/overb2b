@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState, useRef } from 'react';
-import Link from 'next/link';
+import Link, { useLinkStatus } from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Menu,
@@ -60,10 +60,33 @@ const sections: Record<string, string> = {
   automations: '/campaigns',
   warmup: '/mailboxes',
 };
+function PendingRoute() {
+  const { pending } = useLinkStatus();
+  return pending ? (
+    <span aria-label="Abrindo" role="status" className="ml-auto h-1.5 w-1.5 rounded-full bg-accent" />
+  ) : null;
+}
+
 export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { clients, selectedClientId, setSelectedClientId } = useClientScope();
+  const { ready, clients, selectedClientId, setSelectedClientId } = useClientScope();
+  // Prefetch page code only. Account data is fetched by the destination on mount.
+  const [warm, setWarm] = useState(false);
+  useEffect(() => {
+    const connection = (
+      navigator as Navigator & {
+        connection?: { saveData?: boolean; effectiveType?: string };
+      }
+    ).connection;
+    if (connection?.saveData || connection?.effectiveType?.includes('2g')) return;
+    const timer = window.setTimeout(() => setWarm(true), 600);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const prepare = (path: string) => {
+    if (path !== pathname) router.prefetch(path);
+  };
+
   const [workerOnline, setWorkerOnline] = useState<'loading' | 'online' | 'offline'>('loading');
   const [dryRun, setDryRun] = useState(false);
   const [ecosystemApps, setEcosystemApps] = useState<OverRoiApp[]>([]);
@@ -72,8 +95,9 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
   useEffect(() => {
     let active = true;
     const check = async () => {
+      if (document.hidden) return;
       try {
-        const res = await fetch('/api/health');
+        const res = await fetch('/api/health', { priority: 'low' });
         if (!res.ok) throw new Error('Serviço indisponível');
         const data = (await res.json()) as {
           worker?: { status?: string; dryRun?: boolean };
@@ -95,7 +119,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
 
   useEffect(() => {
     let active = true;
-    fetch('/api/overroi/apps')
+    fetch('/api/overroi/apps', { priority: 'low' })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { enabled?: boolean; current?: string; apps?: OverRoiApp[] } | null) => {
         if (!active || !data?.enabled || !Array.isArray(data.apps)) return;
@@ -129,7 +153,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
   const navigation = (
     <div className="sidebar">
       <div className="brand-row">
-        <Link href="/dashboard" onClick={close}>
+        <Link href="/dashboard" prefetch={false} onClick={close}>
           <Brand />
         </Link>
         <button className="icon-button lg:hidden" aria-label="Fechar menu" onClick={close}>
@@ -144,6 +168,10 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
               <Link
                 key={href}
                 href={href}
+                prefetch={warm && group === groups[0] && pathname !== href}
+                onMouseEnter={() => prepare(href)}
+                onFocus={() => prepare(href)}
+                onTouchStart={() => prepare(href)}
                 onClick={close}
                 aria-current={
                   sections[pathname.split('/')[1]] === href ||
@@ -155,6 +183,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
               >
                 <Icon size={17} />
                 {label}
+                <PendingRoute />
               </Link>
             ))}
           </section>
@@ -225,6 +254,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
         <label className="client-select">
           <Building2 size={16} className="hidden sm:block" />
           <select
+            disabled={!ready}
             aria-label="Filtrar por cliente"
             value={selectedClientId}
             onChange={(e) => {
@@ -251,7 +281,7 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
           <ChevronsUpDown size={14} />
         </label>
         <div className="ml-auto flex shrink-0 items-center gap-5">
-          <Link href="/mailboxes" className="worker" data-state={workerOnline}>
+          <Link href="/mailboxes" prefetch={false} className="worker" data-state={workerOnline}>
             <span className="hidden sm:inline">Motor de envio</span>
             <span className="sm:hidden">Envio</span>
             {workerOnline === 'online'
@@ -280,8 +310,9 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
           )}
         </div>
       </header>
-      <main id="conteudo" tabIndex={-1}>
-        {children}
+      <main id="conteudo" tabIndex={-1} aria-busy={!ready}>
+        {/* Restore the per-tab filter before any page starts requests for a client. */}
+        {ready ? children : <div className="h-8 w-40 bg-soft" aria-hidden />}
       </main>
     </div>
   );

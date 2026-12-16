@@ -142,28 +142,41 @@ function SettingsContent() {
     }
   }, [searchParams]);
 
+  const currentLoad = React.useRef<AbortController | null>(null);
   async function load() {
-    const [settingsRes, overroiRes, wsRes] = await Promise.all([
-      fetch('/api/settings'),
-      fetch('/api/overroi/status'),
-      fetch('/api/overroi/workspace'),
-    ]);
-    const json = (await settingsRes.json()) as SettingsPayload;
-    setData(json);
-    setOrgName(json.organization?.name || '');
-    setPlan(json.organization?.plan || 'agency_starter');
-    setDefaultWebhookUrl(json.integrations?.defaultWebhookUrl || '');
-
-    if (overroiRes.ok) {
-      setOverroi((await overroiRes.json()) as OverRoiStatusPayload);
+    currentLoad.current?.abort();
+    const controller = new AbortController();
+    currentLoad.current = controller;
+    const { signal } = controller;
+    // Remote integrations may take seconds. The local form is independent of them.
+    function optional<T>(url: string, apply: (value: T) => void) {
+      void fetch(url, { signal })
+        .then(async (res) => {
+          if (!res.ok) return;
+          const value: T = await res.json();
+          if (!signal.aborted) apply(value);
+        })
+        .catch(() => {});
     }
-    if (wsRes.ok) {
-      setWorkspace((await wsRes.json()) as WorkspacePayload);
+    optional<OverRoiStatusPayload>('/api/overroi/status', setOverroi);
+    optional<WorkspacePayload>('/api/overroi/workspace', setWorkspace);
+    try {
+      const settings = await fetch('/api/settings', { signal });
+      if (!settings.ok) throw new Error();
+      const json: SettingsPayload = await settings.json();
+      if (signal.aborted) return;
+      setData(json);
+      setOrgName(json.organization?.name || '');
+      setPlan(json.organization?.plan || 'agency_starter');
+      setDefaultWebhookUrl(json.integrations?.defaultWebhookUrl || '');
+    } catch {
+      if (!signal.aborted) setErrorMsg('Não foi possível carregar as configurações.');
     }
   }
 
   useEffect(() => {
-    load();
+    void load();
+    return () => currentLoad.current?.abort();
   }, []);
 
   async function handleSyncWorkspace(action: 'sync_agency_clients' | 'sync_team_payer') {
@@ -240,6 +253,21 @@ function SettingsContent() {
   }
 
   if (!data) {
+    if (errorMsg)
+      return (
+        <div role="alert">
+          {errorMsg}{' '}
+          <button
+            className="underline"
+            onClick={() => {
+              setErrorMsg('');
+              void load();
+            }}
+          >
+            Tentar de novo
+          </button>
+        </div>
+      );
     return <div className="h-48 animate-pulse bg-line" />;
   }
 

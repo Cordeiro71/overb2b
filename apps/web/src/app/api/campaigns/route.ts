@@ -55,11 +55,15 @@ export async function GET(req: Request) {
          c.name as client_name,
          (select count(*)::int from campaign_steps cs where cs.campaign_id = cp.id) as step_count,
          (select count(*)::int from campaign_mailboxes cm where cm.campaign_id = cp.id) as mailbox_count,
-         (select count(*)::int from campaign_leads cl where cl.campaign_id = cp.id) as total_enrolled,
-         (select count(*)::int from campaign_leads cl where cl.campaign_id = cp.id and cl.status in ('queued', 'in_progress')) as active_leads,
-         (select count(*)::int from campaign_leads cl where cl.campaign_id = cp.id and cl.status = 'replied') as replied_leads,
-         (select count(*)::int from campaign_leads cl where cl.campaign_id = cp.id and cl.status = 'bounced') as bounced_leads
+         enrolled.*
        from campaigns cp
+       cross join lateral (
+         select count(*)::int as total_enrolled,
+           count(*) filter (where cl.status in ('queued','in_progress'))::int as active_leads,
+           count(*) filter (where cl.status='replied')::int as replied_leads,
+           count(*) filter (where cl.status='bounced')::int as bounced_leads
+         from campaign_leads cl where cl.campaign_id = cp.id
+       ) enrolled
        join clients c on c.id = cp.client_id
        where cp.organization_id = $1 ${clientClause}
        order by cp.created_at desc`,

@@ -670,7 +670,7 @@ function RadarClient({ client }: { client: string }) {
               {profile ? 'Configurar' : 'Definir oferta'}
             </Link>
             {profile && (
-              <Link className="btn" href="/companies/market">
+              <Link className="btn" href="/companies/market?vista=lista" prefetch={false}>
                 <Search />
                 Buscar empresas
               </Link>

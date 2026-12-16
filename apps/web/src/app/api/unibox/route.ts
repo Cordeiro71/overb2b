@@ -39,35 +39,46 @@ export async function GET(req: Request) {
     }
 
     clauses.push(visible);
-    const res = await query(
-      `select
+    // The inbox only renders a preview. The full API remains available to other consumers.
+    const compact = searchParams.get('view') === 'list';
+    const columns = compact
+      ? `t.id,t.client_id,t.contact_name,t.contact_email,t.subject,t.ai_category,
+          left(t.ai_summary, 320) ai_summary,t.last_message_at,upcoming.next_due_at,
+          c.name client_name,m.email mailbox_email,
+          case when nullif(t.ai_summary,'') is null then (
+            select left(msg.body_text,320) from conversation_messages msg where msg.thread_id=t.id
+            order by msg.sent_at desc,msg.id desc limit 1
+          ) end last_snippet`
+      : `
          t.*, upcoming.next_due_at,
          c.name as client_name,
          m.email as mailbox_email,
          m.display_name as mailbox_display_name,
          cp.name as campaign_name,
          (select body_text from conversation_messages msg where msg.thread_id = t.id order by msg.sent_at desc limit 1) as last_snippet,
-         (select count(*)::int from conversation_messages msg where msg.thread_id = t.id) as message_count
-       from threads t
+         (select count(*)::int from conversation_messages msg where msg.thread_id = t.id) as message_count`;
+    const res = await query(
+      `select ${columns} from threads t
        left join lateral (
          select min(due_at) as next_due_at from commitments
          where thread_id=t.id and organization_id=t.organization_id and status='open'
        ) upcoming on true
        left join clients c on c.id = t.client_id and c.organization_id=t.organization_id
        join mailboxes m on m.id = t.mailbox_id
-       left join campaigns cp on cp.id = t.campaign_id
+       ${compact ? '' : 'left join campaigns cp on cp.id = t.campaign_id'}
        where ${clauses.join(' and ')}
        order by ${pinned}${category === 'returns' ? 'upcoming.next_due_at asc,' : ''} t.last_message_at desc
        limit 100`,
       params,
     );
 
+    if (compact) return Response.json({ threads: res.rows });
     const countsRes = await query<{ ai_category: string; total: number }>(
       `select ai_category, count(*)::int as total
        from threads t
        where ${visible} and organization_id = $1 and status = 'open' and ($2::bigint is null or client_id=$2)
        group by ai_category`,
-      [session.organizationId,clientId],
+      [session.organizationId, clientId],
     );
 
     return Response.json({

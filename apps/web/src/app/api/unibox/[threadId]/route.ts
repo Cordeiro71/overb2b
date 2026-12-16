@@ -6,21 +6,29 @@ const patchThreadSchema = z.object({
   isUnread: z.boolean().optional(),
   status: z.enum(['open', 'archived', 'snoozed']).optional(),
   aiCategory: z
-    .enum(['interested', 'info_requested', 'ooo', 'not_interested', 'unsubscribe', 'bounce', 'unclassified'])
+    .enum([
+      'interested',
+      'info_requested',
+      'ooo',
+      'not_interested',
+      'unsubscribe',
+      'bounce',
+      'unclassified',
+    ])
     .optional(),
 });
 
-export async function GET(
-  _req: Request,
-  context: { params: Promise<{ threadId: string }> },
-) {
+export async function GET(_req: Request, context: { params: Promise<{ threadId: string }> }) {
   try {
     const session = await requireSession();
     const { threadId } = await context.params;
 
     const tRes = await query(
       `select t.*, c.name as client_name, m.email as mailbox_email, m.display_name as mailbox_display_name,
-              l.company as lead_company, l.role_title as lead_role
+              l.company as lead_company, l.role_title as lead_role,
+              (select case when count(*)=1 then min(due_at) end from commitments k
+               where k.organization_id=t.organization_id and k.thread_id=t.id and k.status='open'
+                 and k.action='Registrar resultado da reunião' and k.due_at <= now()) as meeting_due
        from threads t
        left join clients c on c.id = t.client_id
        join mailboxes m on m.id = t.mailbox_id
@@ -33,12 +41,14 @@ export async function GET(
     }
 
     // Mark as read on open
-    await query(`update threads set is_unread = false where id = $1`, [threadId]);
-
-    const mRes = await query(
-      `select * from conversation_messages where thread_id = $1 order by sent_at asc`,
-      [threadId],
-    );
+    const [mRes] = await Promise.all([
+      query(`select * from conversation_messages where thread_id = $1 order by sent_at asc`, [threadId]),
+      tRes.rows[0].is_unread &&
+        query('update threads set is_unread=false where id=$1 and organization_id=$2 and is_unread', [
+          threadId,
+          session.organizationId,
+        ]),
+    ]);
 
     return Response.json({
       thread: { ...tRes.rows[0], is_unread: false },
@@ -49,10 +59,7 @@ export async function GET(
   }
 }
 
-export async function PATCH(
-  req: Request,
-  context: { params: Promise<{ threadId: string }> },
-) {
+export async function PATCH(req: Request, context: { params: Promise<{ threadId: string }> }) {
   try {
     const session = await requireSession();
     const { threadId } = await context.params;

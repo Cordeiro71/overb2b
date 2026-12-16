@@ -24,6 +24,7 @@ interface ThreadSummary {
 }
 
 interface ThreadDetail extends ThreadSummary {
+  meeting_due: string | null;
   client_id: string | null;
   lead_company: string | null;
   lead_role: string | null;
@@ -68,6 +69,8 @@ export function Conversation({
     risk: boolean;
   }>();
   const [replyText, setReplyText] = useState('');
+  const edited = React.useRef(false);
+  const ignoreBrief = React.useRef(false);
   const [booking, suggestBooking] = useState<string>();
   const [uncertain, check] = useState(false);
   const [sending, setSending] = useState(false);
@@ -83,6 +86,10 @@ export function Conversation({
         return r.json();
       })
       .then(async (d: { thread: ThreadDetail; messages: MessageRow[] }) => {
+        if (controller.signal.aborted) return;
+        setDetail(d.thread);
+        setMessages(d.messages);
+        if (d.thread.meeting_due) suggestBooking(d.thread.meeting_due);
         const result = d.thread.client_id
           ? await request<{ brief: typeof brief }>(
               d.thread.client_id,
@@ -91,22 +98,10 @@ export function Conversation({
               controller.signal,
             ).catch(() => undefined)
           : undefined;
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || ignoreBrief.current) return;
         const b = result?.brief;
         setBrief(b);
-        setDetail(d.thread);
-        if (d.thread.client_id)
-          void fetch('/api/unibox/' + activeId + '/commitments', { signal: controller.signal })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((res) => {
-              const list = res?.items?.filter(
-                (i: { action: string; due_at: string }) =>
-                  i.action === 'Registrar resultado da reunião' && Date.parse(i.due_at) <= Date.now(),
-              );
-              if (list?.length === 1) suggestBooking(list[0].due_at);
-            })
-            .catch(() => {});
-        setMessages(d.messages);
+        if (edited.current) return;
         const name = d.thread.contact_name?.trim().split(/\s+/)[0];
         const intro = name ? `Olá, ${name}!` : 'Olá!';
         const opening =
@@ -132,6 +127,7 @@ export function Conversation({
   async function handleSendReply(e: React.FormEvent) {
     e.preventDefault();
     if (!activeId || !replyText.trim() || sending || uncertain) return;
+    ignoreBrief.current = true;
     setSending(true);
     setNotice(null);
     try {
@@ -205,6 +201,7 @@ export function Conversation({
 
   async function handleReclassify() {
     if (!activeId) return;
+    ignoreBrief.current = true;
     setClassifying(true);
     try {
       const res = await fetch(`/api/unibox/${activeId}/classify`, { method: 'POST' });
@@ -433,7 +430,10 @@ export function Conversation({
           rows={3}
           aria-label="Resposta"
           value={replyText}
-          onChange={(e) => setReplyText(e.target.value)}
+          onChange={(e) => {
+            edited.current = true;
+            setReplyText(e.target.value);
+          }}
           placeholder="Escreva sua resposta…"
           className="w-full border border-rule p-3 text-sm focus:border-accent"
         />

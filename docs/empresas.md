@@ -1,6 +1,6 @@
 # Empresas no OverB2B
 
-Em **Empresas → Buscar empresas**, procure uma cidade ou estado pelo nome ou código IBGE. O mapa e a lista compartilham os filtros comerciais dentro da cidade. Ao mudar de município, a área específica é descartada.
+Acesse **Empresas → Mapa** para explorar o Brasil. Use **Lista** para buscar empresas em uma cidade e **Mercado** para comparar regiões. A busca aceita o nome do município ou estado e o código IBGE. O mapa e a lista compartilham os filtros comerciais dentro da cidade. Ao mudar de município, a área específica é descartada.
 
 ## Mercado
 

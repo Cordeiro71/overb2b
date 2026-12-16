@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState, useCallback } from 'react';
 import dynamic from 'next/dynamic';
+import { useSearchParams } from 'next/navigation';
 import { CompanyNav } from '@/components/SectionNav';
 import { Modal } from '@/components/ui';
 import { monthsAgo } from '@/lib/catalog-period';
@@ -8,7 +9,6 @@ import Selection from './Selection';
 import { MarketPanel, PlacePicker } from './MarketPanel';
 import { Bar } from './Indicators';
 import { View, Navigate } from './territory';
-import { List, Map as MapIcon, ChartNoAxesColumn } from 'lucide-react';
 const Atlas = dynamic(() => import('./Atlas'), { ssr: false, loading: () => <p>Abrindo mapa…</p> });
 
 import { City, Company, Stats, Results, cnpj, date, number, response, useQuery } from './catalog';
@@ -60,20 +60,31 @@ function CityPicker({ select }: { select: (city: City) => void }) {
 
 export default function Market() {
   const status = useQuery<Status>('status');
-  const [id, choose] = useState(() => params().get('municipio') || '');
-  const [state, setState] = useState(() => params().get('uf') || '');
-  const [requested, setView] = useState<View>(() => {
-    const p = params(),
-      v = p.get('vista');
-    if (v === 'mapa' || v === 'lista' || v === 'mercado') return v;
-    return p.has('h3_r7') || p.has('h3_r8') ? 'mapa' : p.has('municipio') ? 'lista' : 'mercado';
-  });
+  // During a client-side transition the browser URL may still point at the previous page.
+  const search = useSearchParams();
+  const id = search.get('municipio') || '';
+  const state = search.get('uf') || '';
+  const tab = search.get('vista');
+  const requested: View =
+    tab === 'mapa' || tab === 'lista' || tab === 'mercado'
+      ? tab
+      : search.has('h3_r7') || search.has('h3_r8')
+        ? 'mapa'
+        : id
+          ? 'lista'
+          : 'mercado';
+  useEffect(() => {
+    if (requested !== 'mapa') return;
+    // Fetch the map module alongside the dataset status check.
+    if (id) void import('./Map').catch(() => {});
+    else void import('./Atlas').catch(() => {});
+  }, [id, requested]);
   const [finding, locate] = useState(false);
   const city = useQuery<City[]>(id ? 'cities?q=' + encodeURIComponent(id) : '');
   const current = city.data?.find((c) => c.id === id);
   const uf = current?.uf || state;
   const available = status.data?.territory;
-  const view = available ? requested : requested === 'mercado' ? 'lista' : requested;
+  const view = requested;
   const navigate = useCallback<Navigate>((code, view, region = '') => {
     const p = params();
     if (code !== p.get('municipio')) for (const k of ['h3_r7', 'h3_r8', 'pagina']) p.delete(k);
@@ -83,15 +94,12 @@ export default function Market() {
     else p.delete('uf');
     p.set('vista', view);
     window.history.replaceState(null, '', location.pathname + '?' + p);
-    choose(code);
-    setState(region);
-    setView(view);
     locate(false);
   }, []);
   return (
     <div>
       <h1 className="page-title mb-5">Empresas</h1>
-      <CompanyNav />
+      <CompanyNav view={view} change={(next) => navigate(id, next, uf)} />
       {status.error ? (
         <p role="alert" className="my-6">
           {status.error}
@@ -104,6 +112,11 @@ export default function Market() {
           {status.data.admin
             ? 'Configure o pacote de dados no serviço de empresas.'
             : 'Fale com o administrador.'}
+        </p>
+      ) : !available && view === 'mercado' ? (
+        <p className="my-6">
+          Os indicadores de mercado dependem do pacote territorial. A lista e o mapa por cidade continuam
+          disponíveis.
         </p>
       ) : (
         <>
@@ -146,31 +159,6 @@ export default function Market() {
                 </button>
               )}
             </div>
-            <div
-              className="inline-flex max-w-full border border-rule bg-white"
-              role="group"
-              aria-label="Visualização"
-            >
-              {(
-                [
-                  ['lista', 'Lista', List],
-                  ['mapa', 'Mapa', MapIcon],
-                  ['mercado', 'Mercado', ChartNoAxesColumn],
-                ] as const
-              ).map(([key, title, Icon]) =>
-                !available && key === 'mercado' ? null : (
-                  <button
-                    key={key}
-                    aria-pressed={key === view}
-                    onClick={() => navigate(id, key, uf)}
-                    className="inline-flex items-center gap-1.5 py-2 px-3 min-h-10 text-sm hover:text-accent aria-pressed:bg-ink aria-pressed:text-white"
-                  >
-                    <Icon size={15} />
-                    {title}
-                  </button>
-                ),
-              )}
-            </div>
           </div>
           {available && (finding || (!id && !state) || (!id && view === 'lista')) && (
             <div className="mb-5">
@@ -185,7 +173,8 @@ export default function Market() {
           )}
           {!available && (
             <p className="text-muted text-sm my-3">
-              Camadas territoriais indisponíveis. O cadastro continua disponível.
+              Camadas territoriais indisponíveis. Escolha uma cidade para consultar a lista e o mapa de
+              empresas.
             </p>
           )}
           {!id ? (

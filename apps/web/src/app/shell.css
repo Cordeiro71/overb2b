@@ -300,6 +300,15 @@ input[type='checkbox'] {
   }
 }
 
+@media (max-width: 520px) {
+  .section-nav.company-nav {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0;
+    text-align: center;
+  }
+}
+
 .entry-input {
   display: block;
   width: 100%;

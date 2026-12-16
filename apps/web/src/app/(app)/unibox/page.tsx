@@ -15,10 +15,7 @@ interface ThreadSummary {
   contact_name: string | null;
   subject: string;
   ai_category: string;
-  ai_confidence: string | null;
   ai_summary: string | null;
-  ai_suggested_reply: string | null;
-  is_unread: boolean;
   last_snippet: string | null;
   last_message_at: string;
   next_due_at: string | null;
@@ -55,7 +52,7 @@ export default function UniboxPage() {
       request.current?.abort();
       const controller = new AbortController();
       request.current = controller;
-      const qs = new URLSearchParams();
+      const qs = new URLSearchParams({ view: 'list' });
       const url = new URL(window.location.href);
       const target = url.searchParams.get('threadId');
       if (target) qs.set('threadId', target);

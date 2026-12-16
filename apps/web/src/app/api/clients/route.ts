@@ -1,3 +1,4 @@
+import { navigationOptions } from '@/lib/client-options';
 import { z } from 'zod';
 import { assertSafeWebhookUrl, query, SsrfBlockedError } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
@@ -11,9 +12,13 @@ const createClientSchema = z.object({
   notes: z.string().optional().nullable(),
 });
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const session = await requireSession();
+    if (new URL(req.url).searchParams.get('view') === 'options') {
+      const { clients } = await navigationOptions(session.organizationId);
+      return Response.json({ clients }, { headers: { 'Cache-Control': 'private, no-store' } });
+    }
     const res = await query(
       `select
          c.*,
