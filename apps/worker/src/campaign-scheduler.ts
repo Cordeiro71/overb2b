@@ -78,13 +78,13 @@ export async function runMailboxMaintenance(): Promise<void> {
   `);
   await releaseAbandoned();
 
-  // Auto-promote warming mailboxes once they pass the minimum days. An unmeasured score does not block them.
+  // Auto-promote warming mailboxes once they pass the minimum days. An unmeasured score only blocks the external warmup.
   await query(
     `update mailboxes
      set status = 'ready', updated_at = now()
      where status = 'warming'
        and warmup_started_at <= now() - ($1::int || ' days')::interval
-       and coalesce(warmup_score, 100) >= 90
+       and case when warmup_mode = 'external' then warmup_score >= 90 else coalesce(warmup_score, 100) >= 90 end
        and bounce_rate < $2
        and archived_at is null`,
     [WARMUP_MIN_DAYS, MAX_BOUNCE_RATE],
@@ -177,7 +177,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
            and cl.next_send_at <= now()
            and cl.locked_at is null
            and c.status = 'active'
-           and coalesce(o.overroi_account_status, 'active') <> 'blocked'
+           and coalesce(o.overroi_account_status, 'active') <> 'blocked' and o.plan_active
          order by cl.next_send_at asc
          limit $1
          for update of cl skip locked

@@ -89,7 +89,7 @@ export default function LeadsPage() {
       !confirm(
         'Validar até 50 endereços de ' +
           (clients.find((c) => c.id === selectedClientId)?.name || 'todos os clientes') +
-          '? O provedor pode cobrar créditos. Contatos elegíveis podem entrar em fluxos ativos.',
+          '? Cada endereço usa uma validação. Contatos elegíveis podem entrar em fluxos ativos.',
       )
     )
       return;
@@ -105,15 +105,20 @@ export default function LeadsPage() {
         validated?: number;
         validCount?: number;
         invalidCount?: number;
-        providerUsed?: string;
+        verified?: number;
+        error?: string;
       };
-      if (!res.ok) throw new Error();
+      if (!res.ok) {
+        setBanner(data.error || 'Não foi possível validar os contatos. Tente novamente.');
+        return;
+      }
       setBanner(
         !data.validated
           ? 'Nenhum endereço pendente.'
-          : data.providerUsed === 'native_dns'
-            ? 'O DNS só confirma o domínio. Configure MillionVerifier ou Reoon para validar os endereços antes do envio.'
-            : `Validação (${data.providerUsed}): ${data.validated} checados → ${data.validCount} válidos, ${data.invalidCount} inválidos.`,
+          : !data.verified
+            ? 'O serviço de validação não respondeu. Os contatos continuam pendentes, tente de novo em alguns minutos.'
+            : `${data.verified} endereços conferidos: ${data.validCount} válidos e ${data.invalidCount} inválidos.` +
+              (data.verified < data.validated ? ' Alguns ficaram pendentes, valide de novo.' : ''),
       );
       await load();
     } catch {

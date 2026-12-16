@@ -34,6 +34,8 @@ interface AppShellProps {
     linkedToOverRoi?: boolean;
   };
   idUrl?: string;
+  plan?: string;
+  plansUrl?: string;
   children: React.ReactNode;
 }
 
@@ -77,7 +79,13 @@ function PendingRoute() {
   ) : null;
 }
 
-export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: AppShellProps) {
+export function AppShell({
+  user,
+  idUrl = 'https://id.overroi.app',
+  plan,
+  plansUrl,
+  children,
+}: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { ready, clients, selectedClientId, setSelectedClientId } = useClientScope();
@@ -337,6 +345,22 @@ export function AppShell({ user, idUrl = 'https://id.overroi.app', children }: A
         </div>
       </header>
       <main id="conteudo" tabIndex={-1} aria-busy={!ready}>
+        {(plan === 'none' || plan === 'unlinked') && (
+          <p className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-rule bg-soft px-4 py-3 text-sm">
+            {plan === 'unlinked'
+              ? 'Vincule a conta ao OverRoi ID para usar o seu plano. Até lá, os envios e a IA ficam parados.'
+              : 'Sua conta ainda não tem um plano do OverB2B. Os envios e a IA começam quando você assinar.'}
+            {plan === 'unlinked' ? (
+              <Link className="btn secondary" href="/settings">
+                Vincular
+              </Link>
+            ) : (
+              <a className="btn" href={plansUrl} target="_blank" rel="noreferrer">
+                Ver planos
+              </a>
+            )}
+          </p>
+        )}
         {/* Restore the per-tab filter before any page starts requests for a client. */}
         {ready ? children : <div className="h-8 w-40 bg-soft" aria-hidden />}
       </main>

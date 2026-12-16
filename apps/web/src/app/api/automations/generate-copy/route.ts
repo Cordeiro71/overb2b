@@ -31,7 +31,7 @@ export async function POST(req: Request) {
       );
     }
 
-    return Response.json(copy);
+    return Response.json({ subject: copy.subject, bodyText: copy.bodyText });
   } catch (err) {
     if (err instanceof z.ZodError) {
       return Response.json({ error: err.errors[0]?.message || 'Parâmetros inválidos' }, { status: 400 });

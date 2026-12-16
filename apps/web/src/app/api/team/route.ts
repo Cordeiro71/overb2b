@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { query, withTransaction } from '@overb2b/core';
 import { appUrl, createAccountLink, hashToken, newToken, sendSystemMail } from '@/lib/access';
 import { handleApiError, requireAdmin } from '@/lib/auth';
+import { requireUser } from '@/lib/plan';
 
 const id = z.string().regex(/^[1-9]\d{0,17}$/);
 const role = z.enum(['admin', 'member']);
@@ -44,6 +45,12 @@ export async function POST(req: Request) {
     if (d.action === 'invite') {
       if ((await query('select 1 from users where lower(email)=$1', [d.email])).rowCount)
         return fail('Este e-mail já tem conta no OverB2B. Use outro endereço.', 409);
+      // A new link for somebody already invited takes no extra place.
+      const again = await query(
+        'select 1 from organization_invites where organization_id=$1 and lower(email)=$2 and accepted_at is null and expires_at>now()',
+        [org, d.email],
+      );
+      if (!again.rowCount) await requireUser(org);
       const token = newToken();
       await withTransaction(async (tx) => {
         await tx.query(
@@ -93,6 +100,7 @@ export async function POST(req: Request) {
       return Response.json({ link, sent });
     }
     if (d.id === session.userId) return fail('Peça a outro administrador para alterar o seu acesso.');
+    if (d.action === 'active' && d.active && !member.is_active) await requireUser(org);
     if (d.action === 'active' && !d.active) {
       const owned = await query<{ name: string }>(
         `select c.name from commercial_profiles p join clients c on c.id=p.client_id

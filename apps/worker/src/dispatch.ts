@@ -42,7 +42,7 @@ export async function reserveDispatch(
        join organizations o on o.id=l.organization_id
        join mailboxes m on m.organization_id=l.organization_id and (m.client_id=l.client_id or m.client_id is null)
        where l.id=$1 and l.organization_id=$2 and l.client_id=$3 and l.company_id is not distinct from $4
-         and l.email=$5 and coalesce(o.overroi_account_status,'active')<>'blocked'
+         and l.email=$5 and coalesce(o.overroi_account_status,'active')<>'blocked' and o.plan_active
          and m.id=$6 and m.status in ('ready','active') and m.sent_today<m.daily_limit`,
       [leadId, organizationId, clientId, lead.company_id, email, mailboxId],
     );

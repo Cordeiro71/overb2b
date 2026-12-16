@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { decryptJson, encryptJson, query, withTransaction, type MailboxCredentials } from '@overb2b/core';
-import { handleApiError, requireAdmin } from '@/lib/auth';
+import { archiveMailbox, decryptJson, encryptJson, query, type MailboxCredentials } from '@overb2b/core';
+import { handleApiError, HttpError, requireAdmin } from '@/lib/auth';
+import { MANAGED, warmupMode } from '@/lib/mailboxes';
 import { assertPublicMailHost } from '@/lib/mail-host';
 import { testSmtpCredentials } from '@/lib/smtp-direct';
 
@@ -37,11 +38,12 @@ export async function GET(_req: Request, context: Context) {
   try {
     const session = await requireAdmin();
     const { id } = await context.params;
-    const { rows } = await query<{ credentials_enc: string }>(
-      'select credentials_enc from mailboxes where id=$1 and organization_id=$2 and archived_at is null',
+    const { rows } = await query<{ credentials_enc: string; managed: boolean }>(
+      'select credentials_enc,managed from mailboxes where id=$1 and organization_id=$2 and archived_at is null',
       [id, session.organizationId],
     );
     if (!rows[0]) return missing();
+    if (rows[0].managed) return Response.json({ connection: null });
     const { password, ...connection } = decryptJson<MailboxCredentials>(rows[0].credentials_enc);
     return Response.json(
       { connection, hasPassword: Boolean(password) },
@@ -57,11 +59,18 @@ export async function PATCH(req: Request, context: Context) {
     const session = await requireAdmin();
     const { id } = await context.params;
     const body = updateMailboxSchema.parse(await req.json());
-    const found = await query<{ credentials_enc: string; status: string }>(
-      'select credentials_enc,status from mailboxes where id=$1 and organization_id=$2 and archived_at is null',
+    const found = await query<{ credentials_enc: string; status: string; managed: boolean }>(
+      'select credentials_enc,status,managed from mailboxes where id=$1 and organization_id=$2 and archived_at is null',
       [id, session.organizationId],
     );
     if (!found.rows[0]) return missing();
+    if (found.rows[0].managed) {
+      // The organization names it, links it to a client and pauses it. The rest belongs to who delivered it.
+      const { clientId: _c, displayName: _d, status, ...reserved } = body;
+      const held = !['ready', 'active', 'disabled'].includes(found.rows[0].status);
+      if (Object.values(reserved).some((v) => v !== undefined) || (status === 'ready' && held))
+        throw new HttpError(MANAGED, 403);
+    }
     if (
       body.clientId &&
       !(
@@ -117,7 +126,7 @@ export async function PATCH(req: Request, context: Context) {
         body.dailyLimit ?? null,
         body.status ?? null,
         body.warmupEnabled ?? null,
-        body.warmupMode ?? null,
+        body.warmupMode ? await warmupMode(body.warmupMode) : null,
         body.warmupDailyTarget ?? null,
         body.isSeedPool ?? null,
         Boolean(connection?.ok),
@@ -134,34 +143,17 @@ export async function PATCH(req: Request, context: Context) {
   }
 }
 
-/** Removing a mailbox erases its password and stops it. Conversations, results and opt-outs stay. */
 export async function DELETE(_req: Request, context: Context) {
   try {
     const session = await requireAdmin();
     const { id } = await context.params;
-    const done = await withTransaction(async (tx) => {
-      const res = await tx.query(
-        `update mailboxes set archived_at=now(),status='disabled',warmup_enabled=false,credentials_enc=$3,
-           last_error=null,updated_at=now()
-         where id=$1 and organization_id=$2 and archived_at is null returning id`,
-        [id, session.organizationId, encryptJson({})],
-      );
-      if (!res.rowCount) return false;
-      await tx.query('delete from campaign_mailboxes where mailbox_id=$1', [id]);
-      await tx.query('delete from automation_mailboxes where mailbox_id=$1', [id]);
-      // A follow-up must come from the address that started the conversation.
-      await tx.query(
-        `update campaign_leads set status='paused',last_error='A caixa desta sequência foi removida.',
-           locked_at=null,locked_by=null,updated_at=now()
-         where assigned_mailbox_id=$1 and status='in_progress'`,
-        [id],
-      );
-      await tx.query(
-        "update recovery_imports set status='cancelled',updated_at=now() where mailbox_id=$1 and status in ('queued','reading','preview','failed')",
-        [id],
-      );
-      return true;
-    });
+    const managed = await query(
+      // One bought in the app can be cancelled in the app.
+      'select 1 from mailboxes where id=$1 and organization_id=$2 and managed and supplier_uid is null and archived_at is null',
+      [id, session.organizationId],
+    );
+    if (managed.rowCount) throw new HttpError(MANAGED, 403);
+    const done = await archiveMailbox(session.organizationId, id);
     return done ? Response.json({ archived: true }) : missing();
   } catch (err) {
     return handleApiError(err);

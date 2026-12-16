@@ -255,7 +255,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
            and ar.next_run_at <= now()
            and ar.locked_at is null
            and a.status = 'active'
-           and coalesce(o.overroi_account_status, 'active') <> 'blocked'
+           and coalesce(o.overroi_account_status, 'active') <> 'blocked' and o.plan_active
            and l.status not in ('bounced', 'unsubscribed')
            and not exists (
              select 1 from suppression_list s

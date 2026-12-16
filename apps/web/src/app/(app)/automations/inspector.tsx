@@ -64,7 +64,7 @@ function Segmented<T extends string>({
   );
 }
 
-/* ---- Send Email Inspector with 1-click Merge Chips + Gemini AI Copywriter ---- */
+/* ---- Send Email Inspector with 1-click Merge Chips + AI copywriter ---- */
 
 function SendEmailInspector({
   node,

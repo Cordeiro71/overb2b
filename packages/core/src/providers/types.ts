@@ -12,26 +12,7 @@ export interface MailboxCredentials {
 export interface OrganizationIntegrationSettings {
   millionVerifierApiKey?: string;
   reoonApiKey?: string;
-  zapmailApiKey?: string;
-  maildosoApiKey?: string;
-  instantlyApiKey?: string;
   defaultWebhookUrl?: string;
-}
-
-export interface ProvisionMailboxRequest {
-  domain: string;
-  count: number;
-  firstNamePrefix: string;
-  lastNamePrefix: string;
-  providerType: 'google' | 'microsoft' | 'smtp';
-}
-
-export interface ProvisionedMailbox {
-  email: string;
-  displayName: string;
-  provider: 'google' | 'microsoft' | 'maildoso' | 'zapmail' | 'smtp';
-  credentials: MailboxCredentials;
-  externalRef: string;
 }
 
 export interface EmailVerificationResult {

@@ -75,7 +75,7 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
 
     if (!saved.rowCount)
       return Response.json({ error: 'A conversa mudou. Abra a mensagem mais recente.' }, { status: 409 });
-    return Response.json(result);
+    return Response.json({ draft: result.draft, ai: result.engine !== 'heuristic' });
   } catch (err) {
     return handleApiError(err);
   }

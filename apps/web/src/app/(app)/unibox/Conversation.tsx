@@ -206,9 +206,7 @@ export function Conversation({
       });
       const data = (await res.json()) as {
         draft?: string;
-        engine?: string;
-        model?: string | null;
-        provider?: string | null;
+        ai?: boolean;
         error?: string;
       };
       if (!res.ok) {
@@ -218,11 +216,9 @@ export function Conversation({
       if (data.draft) {
         setReplyText(data.draft);
         setNotice(
-          data.engine === 'overroi_vault'
-            ? `Rascunho gerado via OverRoi ID (${data.provider || 'openrouter'} • ${data.model || 'modelo padrão'}).`
-            : data.engine === 'env_fallback'
-              ? `Rascunho gerado via reserva de IA (${data.model || 'modelo padrão'}).`
-              : 'Rascunho gerado em modo heurístico (ative o Cofre de IA no OverRoi ID para respostas geradas por LLM).',
+          data.ai
+            ? 'Sugestão da IA. Revise antes de enviar.'
+            : 'Sugestão padrão, sem IA. Adapte antes de enviar.',
         );
       }
     } catch {
@@ -239,7 +235,7 @@ export function Conversation({
     try {
       const res = await fetch(`/api/unibox/${activeId}/classify`, { method: 'POST' });
       const data = (await res.json()) as {
-        triage?: { category: string; summary: string; engine: string };
+        triage?: { category: string; summary: string };
       };
       if (data.triage) {
         setDetail((prev) =>
@@ -249,7 +245,7 @@ export function Conversation({
           setBrief(undefined);
           setReplyText('');
         }
-        setNotice(`Reclassificado (${data.triage.engine}): ${data.triage.category}`);
+        setNotice('Conversa classificada de novo.');
         await loadThreads();
         const fresh = await fetch(`/api/unibox/${activeId}`).then((r) => r.json());
         setDetail(fresh.thread);

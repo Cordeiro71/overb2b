@@ -1,3 +1,4 @@
+import { organizationPlan } from './plan.js';
 import { randomUUID } from 'node:crypto';
 import type { AiKey } from '@overroi/id-sdk';
 import { query } from '../db/pool.js';
@@ -265,8 +266,12 @@ export async function runRoutedAiCompletion(input: {
   const cfg = getOverRoiConfig();
   const ctx = input.context || {};
 
-  // 1. Entitlements / credit gate (only when OVERB2B_OVERROI_ENTITLEMENTS=on)
-  const access = await checkOverRoiAiAccess(ctx.payerSub, ctx.organizationId);
+  // 1. The plan includes the product, then the credits cover the call (OVERROI_ENTITLEMENTS=on).
+  const plan = ctx.organizationId ? await organizationPlan(ctx.organizationId) : null;
+  const closed = plan?.state === 'none' || plan?.state === 'unlinked';
+  const access = closed
+    ? { allowed: false, payerSub: null, reason: 'A IA faz parte dos planos do OverB2B. Veja os planos em Organização.' }
+    : await checkOverRoiAiAccess(ctx.payerSub, ctx.organizationId);
   if (!access.allowed) {
     return {
       ok: false,

@@ -3,6 +3,7 @@ import { redirect } from 'next/navigation';
 import { navigationOptions } from '@/lib/client-options';
 import { getOverRoiConfig } from '@overb2b/core';
 import { getVerifiedSession } from '@/lib/auth';
+import { planState, plansUrl } from '@/lib/plan';
 import { resolveOverAssistOrigin } from '@/lib/overassist';
 import { ClientProvider } from '@/components/ClientContext';
 import { AppShell } from '@/components/AppShell';
@@ -21,7 +22,10 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
     redirect('/login');
   }
 
-  const { name: organizationName, clients } = await navigationOptions(session.organizationId);
+  const [{ name: organizationName, clients }, plan] = await Promise.all([
+    navigationOptions(session.organizationId),
+    planState(session.organizationId),
+  ]);
   const scope = session.organizationId + '-' + session.userId;
 
   const cfg = getOverRoiConfig();
@@ -49,6 +53,8 @@ export default async function AuthenticatedLayout({ children }: { children: Reac
           linkedToOverRoi: Boolean(session.overroiSub),
         }}
         idUrl={cfg.idUrl}
+        plan={plan}
+        plansUrl={plansUrl()}
       >
         {children}
       </AppShell>

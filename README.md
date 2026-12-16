@@ -24,7 +24,8 @@ Veja o que mudou na [revisão de entrega, acesso e desempenho](docs/revisao-2026
 - **Sincronização IMAP + Unibox com IA Roteada:**
   - Para sequências e acorda fluxos automaticamente quando o lead (ou alguém do mesmo domínio corporativo) responde. Respostas de colegas entram na mesma conversa.
   - Triagem e rascunhos em PT-BR roteados via OverRoi ID + alerta seguro via Webhook HTTPS para leads quentes.
-- **Warmup Nativo & Híbrido + Provisionamento:** pool nativo cross-domain com ramp-up de 14 dias e resgate de spam via IMAP + ponte opcional Instantly API v2 + adaptadores **Zapmail**, **Maildoso**, **MillionVerifier** e **Reoon**.
+- **Caixas contratadas no app:** criação de caixas Google no domínio do cliente, conexão, aquecimento e cancelamento automáticos. Os fornecedores ficam só em **Organização › Plataforma**, visível para quem administra o OverRoi ID.
+- **Planos e limites pelo OverRoi ID:** caixas, validações, usuários e domínios vêm do plano da conta. Veja [docs/plataforma.md](docs/plataforma.md).
 
 ---
 

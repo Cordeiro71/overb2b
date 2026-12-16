@@ -1,12 +1,12 @@
 'use client';
 
 import React, { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   AlertTriangle,
   Building2,
   CheckCircle2,
-  Cpu,
   ExternalLink,
   Link2,
   RefreshCw,
@@ -16,38 +16,19 @@ import {
 import { OverRoiIdButton } from '@overroi/id-sdk/react';
 import '@overroi/id-sdk/assets/button.css';
 import { Badge } from '@/components/ui';
+import { PlanSection } from './Plan';
 import { TeamSection } from './Team';
-
-const PLANS: Record<string, string> = {
-  agency_starter: 'Agency Starter',
-  saas_growth: 'SaaS Growth',
-  saas_scale: 'SaaS Scale',
-  enterprise: 'Enterprise',
-};
 
 interface SettingsPayload {
   canManage: boolean;
-  insecure: string[];
+  operator: boolean;
   organization: {
     id: string;
     name: string;
     slug: string;
-    plan: string;
     warmup_strategy: string;
   };
-  integrations: {
-    millionVerifierConfigured: boolean;
-    millionVerifierMasked: string;
-    reoonConfigured: boolean;
-    reoonMasked: string;
-    zapmailConfigured: boolean;
-    zapmailMasked: string;
-    maildosoConfigured: boolean;
-    maildosoMasked: string;
-    instantlyConfigured: boolean;
-    instantlyMasked: string;
-    defaultWebhookUrl: string;
-  };
+  defaultWebhookUrl: string;
 }
 
 interface OverRoiStatusPayload {
@@ -59,38 +40,8 @@ interface OverRoiStatusPayload {
   linkedToOverRoi?: boolean;
   organizationAccountStatus?: string;
   organizationLinkedToOverRoi?: boolean;
-  aiStatus?: {
-    configuredSource: 'env' | 'id';
-    activeEngine: 'overroi_vault' | 'env_fallback' | 'heuristic';
-    vaultReachable: boolean;
-    vaultStale: boolean;
-    activeProvider: string | null;
-    availableVaultProviders: string[];
-    keyId: string | null;
-    keyUpdatedAt: string | null;
-    modelFast: string;
-    modelCopy: string;
-    entitlementsEnabled: boolean;
-    backchannelLogoutEnabled: boolean;
-    teamEnabled: boolean;
-    agencyEnabled: boolean;
-    overAssistEnabled: boolean;
-    botApiEnabled: boolean;
-  };
-  usage30d?: {
-    calls: number;
-    inputTokens: number;
-    outputTokens: number;
-    costUsd: number;
-    chargedCredits: number;
-    breakdown: Array<{
-      kind: string;
-      model: string;
-      keySource: string;
-      calls: number;
-      costUsd: number;
-    }>;
-  };
+  aiReady?: boolean;
+  usage30d?: Array<{ kind: string; calls: number; credits: number }>;
 }
 
 interface WorkspacePayload {
@@ -113,9 +64,9 @@ interface WorkspacePayload {
 }
 
 const KIND_LABELS: Record<string, string> = {
-  triage: 'Triagem Unibox',
-  draft: 'Rascunho Unibox',
-  copywriter: 'Copywriter de Fluxos',
+  triage: 'Classificação',
+  draft: 'Sugestão de resposta',
+  copywriter: 'Escrita de mensagens',
 };
 
 function SettingsContent() {
@@ -124,11 +75,6 @@ function SettingsContent() {
   const [overroi, setOverroi] = useState<OverRoiStatusPayload | null>(null);
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [orgName, setOrgName] = useState('');
-  const [millionVerifierApiKey, setMillionVerifierApiKey] = useState('');
-  const [reoonApiKey, setReoonApiKey] = useState('');
-  const [zapmailApiKey, setZapmailApiKey] = useState('');
-  const [maildosoApiKey, setMaildosoApiKey] = useState('');
-  const [instantlyApiKey, setInstantlyApiKey] = useState('');
   const [defaultWebhookUrl, setDefaultWebhookUrl] = useState('');
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -145,7 +91,7 @@ function SettingsContent() {
         err === 'identity_mismatch'
           ? 'Esta conta OverRoi ID já está vinculada a outro usuário.'
           : err === 'not_configured'
-            ? 'Configure OVERROI_ID_CLIENT_ID e OVERROI_ID_CLIENT_SECRET no Dokploy para concluir o vínculo.'
+            ? 'O vínculo com o OverRoi ID está indisponível no momento. Fale com o suporte.'
             : 'Não foi possível concluir o vínculo com o OverRoi ID.',
       );
     }
@@ -176,7 +122,7 @@ function SettingsContent() {
       if (signal.aborted) return;
       setData(json);
       setOrgName(json.organization?.name || '');
-      setDefaultWebhookUrl(json.integrations?.defaultWebhookUrl || '');
+      setDefaultWebhookUrl(json.defaultWebhookUrl || '');
     } catch {
       if (!signal.aborted) setErrorMsg('Não foi possível carregar as configurações.');
     }
@@ -226,20 +172,10 @@ function SettingsContent() {
     setSavedMsg('');
     setErrorMsg('');
     try {
-      const payload: Record<string, string> = {
-        organizationName: orgName,
-        defaultWebhookUrl,
-      };
-      if (millionVerifierApiKey) payload.millionVerifierApiKey = millionVerifierApiKey;
-      if (reoonApiKey) payload.reoonApiKey = reoonApiKey;
-      if (zapmailApiKey) payload.zapmailApiKey = zapmailApiKey;
-      if (maildosoApiKey) payload.maildosoApiKey = maildosoApiKey;
-      if (instantlyApiKey) payload.instantlyApiKey = instantlyApiKey;
-
       const res = await fetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ organizationName: orgName, defaultWebhookUrl }),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
@@ -247,12 +183,7 @@ function SettingsContent() {
         return;
       }
 
-      setMillionVerifierApiKey('');
-      setReoonApiKey('');
-      setZapmailApiKey('');
-      setMaildosoApiKey('');
-      setInstantlyApiKey('');
-      setSavedMsg('Configurações salvas e criptografadas com sucesso!');
+      setSavedMsg('Configurações salvas.');
       await load();
     } finally {
       setSaving(false);
@@ -278,9 +209,9 @@ function SettingsContent() {
     return <div className="h-48 animate-pulse bg-line" />;
   }
 
-  const integ = data.integrations;
-  const ai = overroi?.aiStatus;
-  const usage = overroi?.usage30d;
+  const usage = overroi?.usage30d ?? [];
+  const calls = usage.reduce((n, u) => n + u.calls, 0);
+  const spent = usage.reduce((n, u) => n + u.credits, 0);
 
   return (
     <div className="space-y-6">
@@ -293,6 +224,9 @@ function SettingsContent() {
         aria-label="Seções de configurações"
         className="flex flex-wrap gap-x-6 gap-y-3 text-sm font-medium"
       >
+        <a className="hover:text-accent underline underline-offset-4" href="#plano">
+          Plano
+        </a>
         {data.canManage && (
           <a className="hover:text-accent underline underline-offset-4" href="#equipe">
             Equipe
@@ -304,9 +238,11 @@ function SettingsContent() {
         <a className="hover:text-accent underline underline-offset-4" href="#organizacao">
           Organização
         </a>
-        <a className="hover:text-accent underline underline-offset-4" href="#provedores">
-          Provedores
-        </a>
+        {data.operator && (
+          <Link className="hover:text-accent underline underline-offset-4" href="/platform">
+            Plataforma
+          </Link>
+        )}
       </nav>
       {savedMsg && (
         <div className="flex items-center gap-2 border border-line bg-positive px-4 py-3 text-sm font-medium text-accent">
@@ -322,22 +258,7 @@ function SettingsContent() {
         </div>
       )}
 
-      {data.insecure.length > 0 && (
-        <div role="alert" className="border border-danger bg-negative p-5 space-y-2 text-sm">
-          <h2 className="font-semibold text-danger">Troque as chaves de segurança do servidor</h2>
-          <p>
-            {data.insecure.join(' e ')} {data.insecure.length > 1 ? 'usam' : 'usa'} o valor de exemplo do
-            projeto. Com ele, outra pessoa pode entrar como qualquer usuário ou ler as senhas das caixas.
-            Altere no Dokploy e publique de novo.
-          </p>
-          {data.insecure.includes('CREDENTIALS_ENCRYPTION_KEY') && (
-            <p>
-              Ao trocar CREDENTIALS_ENCRYPTION_KEY, as senhas das caixas e as chaves de provedores
-              precisam ser digitadas de novo.
-            </p>
-          )}
-        </div>
-      )}
+      <PlanSection />
 
       {data.canManage && <TeamSection />}
 
@@ -373,9 +294,8 @@ function SettingsContent() {
               <h2 className="text-base font-semibold text-ink">OverRoi ID e uso de IA</h2>
             </div>
             <p className="mt-1 text-xs text-muted">
-              Chaves de provedor (OpenRouter / OpenAI / DeepSeek), tetos de gasto em dólar e créditos de
-              IA são gerenciados exclusivamente em <strong>OverRoi ID › Admin › Chaves de IA</strong>.
-              Nenhuma chave de IA é salva no OverB2B.
+              A IA classifica as respostas, sugere retornos e escreve mensagens. Plano e créditos ficam no
+              OverRoi ID.
             </p>
           </div>
 
@@ -392,78 +312,38 @@ function SettingsContent() {
           )}
         </div>
 
-        <div className="grid gap-5 bg-soft p-5 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Motor de IA</p>
-            <div className="mt-1.5 flex items-center gap-2">
-              <Badge
-                variant={
-                  ai?.activeEngine === 'overroi_vault'
-                    ? 'success'
-                    : ai?.activeEngine === 'env_fallback'
-                      ? 'info'
-                      : 'warning'
-                }
-              >
-                {ai?.activeEngine === 'overroi_vault'
-                  ? ai.vaultStale
-                    ? 'Cofre OverRoi (Cache)'
-                    : 'Cofre OverRoi ID'
-                  : ai?.activeEngine === 'env_fallback'
-                    ? 'Reserva Env'
-                    : 'Heurística local'}
+        <dl className="grid gap-5 bg-soft p-5 text-sm sm:grid-cols-3">
+          <div>
+            <dt className="text-xs text-muted">IA</dt>
+            <dd className="mt-1">
+              <Badge variant={overroi?.aiReady ? 'success' : 'neutral'}>
+                {overroi?.aiReady === undefined
+                  ? 'Conferindo…'
+                  : overroi.aiReady
+                    ? 'Ativa'
+                    : 'Modo básico'}
               </Badge>
-            </div>
-            <p className="mt-1.5 text-[11px] text-muted">
-              Provedor: <strong>{ai?.activeProvider || 'nenhum'}</strong>
-            </p>
+            </dd>
           </div>
-
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Modelos de IA</p>
-            <div className="mt-1.5 space-y-1 text-[11px] text-copy">
-              <div className="truncate" title={ai?.modelFast}>
-                Triagem: <code className="font-mono text-xs">{ai?.modelFast || '—'}</code>
-              </div>
-              <div className="truncate" title={ai?.modelCopy}>
-                Copy/Draft: <code className="font-mono text-xs">{ai?.modelCopy || '—'}</code>
-              </div>
-            </div>
+          <div>
+            <dt className="text-xs text-muted">Uso em 30 dias</dt>
+            <dd className="mt-1 font-semibold tabular-nums">
+              {calls.toLocaleString('pt-BR')} {calls === 1 ? 'uso' : 'usos'}
+              {spent > 0 && ` · ${spent.toLocaleString('pt-BR')} créditos`}
+            </dd>
+            {usage.length > 0 && (
+              <dd className="mt-1 text-xs text-muted">
+                {usage.map((u) => `${KIND_LABELS[u.kind] || u.kind}: ${u.calls}`).join(' · ')}
+              </dd>
+            )}
           </div>
-
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">Integrações</p>
-            <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1">
-              <Badge variant={overroi?.oidcConfigured && overroi?.oidcEnabled ? 'success' : 'warning'}>
-                {overroi?.oidcConfigured && overroi?.oidcEnabled ? 'SSO Ativo' : 'SSO pendente'}
-              </Badge>
-              <Badge variant={ai?.entitlementsEnabled ? 'success' : 'neutral'}>
-                {ai?.entitlementsEnabled ? 'Créditos ativos' : 'Créditos inativos'}
-              </Badge>
-              <Badge variant={ai?.overAssistEnabled ? 'success' : 'neutral'}>
-                {ai?.overAssistEnabled ? 'OverAssist' : 'Assist inativo'}
-              </Badge>
-              <Badge variant={ai?.botApiEnabled ? 'success' : 'neutral'}>
-                {ai?.botApiEnabled ? 'Bot API' : 'Bots inativos'}
-              </Badge>
-            </div>
+          <div>
+            <dt className="text-xs text-muted">Saldo de créditos</dt>
+            <dd className="mt-1 font-semibold tabular-nums">
+              {typeof workspace?.credits === 'number' ? workspace.credits.toLocaleString('pt-BR') : '—'}
+            </dd>
           </div>
-
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Consumo IA (30d)
-            </p>
-            <p className="mt-1 text-lg font-bold tabular-nums text-ink">
-              {usage?.calls ?? 0} <span className="text-xs font-normal text-muted">chamadas</span>
-            </p>
-            <p className="text-[11px] tabular-nums text-muted">
-              US$ {(usage?.costUsd ?? 0).toFixed(4)} •{' '}
-              {workspace?.credits !== null && workspace?.credits !== undefined
-                ? `Saldo: ${workspace.credits} créd.`
-                : `${usage?.chargedCredits ?? 0} créd.`}
-            </p>
-          </div>
-        </div>
+        </dl>
 
         {/* Teams & Agency Sync Section */}
         {workspace?.linked && (workspace.teamEnabled || workspace.agencyEnabled) && (
@@ -478,12 +358,7 @@ function SettingsContent() {
                   {workspace.team ? `${workspace.teamMembersCount} membros` : 'Individual'}
                 </Badge>
               </div>
-              <p className="text-[11px] text-muted">
-                Pagador de créditos resolvido:{' '}
-                <code className="font-mono text-xs">
-                  {workspace.payerSub ? `${workspace.payerSub.slice(0, 12)}…` : '—'}
-                </code>
-              </p>
+              <p className="text-[11px] text-muted">Os créditos de IA saem da conta do dono da equipe.</p>
               <button
                 type="button"
                 disabled={syncing}
@@ -508,7 +383,7 @@ function SettingsContent() {
                 </Badge>
               </div>
               <p className="text-[11px] text-muted">
-                Sincroniza clientes da casa e vincula cada carteira <code>payer_overroi_sub</code>.
+                Traz os clientes da agência e vincula a conta de créditos de cada um.
               </p>
               <button
                 type="button"
@@ -520,47 +395,6 @@ function SettingsContent() {
                 Importar Clientes da Agência
               </button>
             </div>
-          </div>
-        )}
-
-        {usage && usage.breakdown.length > 0 && (
-          <div className="overflow-hidden border border-line">
-            <div className="flex items-center gap-2 border-b border-line bg-canvas px-3.5 py-2 text-xs font-semibold text-copy">
-              <Cpu className="h-3.5 w-3.5 text-accent" />
-              Detalhamento de Roteamento de IA (últimos 30 dias)
-            </div>
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-line bg-white text-[11px] uppercase text-muted">
-                <tr>
-                  <th className="px-3.5 py-2">Função</th>
-                  <th className="px-3.5 py-2">Modelo</th>
-                  <th className="px-3.5 py-2">Origem</th>
-                  <th className="px-3.5 py-2 text-right">Chamadas</th>
-                  <th className="px-3.5 py-2 text-right">Custo (US$)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line bg-white">
-                {usage.breakdown.map((row, idx) => (
-                  <tr key={`${row.kind}-${row.model}-${idx}`}>
-                    <td className="px-3.5 py-2 font-medium text-ink">
-                      {KIND_LABELS[row.kind] || row.kind}
-                    </td>
-                    <td className="px-3.5 py-2 font-mono text-[11px] text-copy">{row.model}</td>
-                    <td className="px-3.5 py-2 text-muted">
-                      {row.keySource === 'overroi_vault'
-                        ? 'Cofre OverRoi ID'
-                        : row.keySource === 'heuristic'
-                          ? 'Heurística local'
-                          : 'Reserva Env'}
-                    </td>
-                    <td className="px-3.5 py-2 text-right tabular-nums text-copy">{row.calls}</td>
-                    <td className="px-3.5 py-2 text-right tabular-nums text-copy">
-                      {row.costUsd.toFixed(5)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         )}
       </div>
@@ -589,12 +423,6 @@ function SettingsContent() {
                   className="w-full border border-rule px-3 py-2 text-sm"
                 />
               </div>
-              <div>
-                <p className="mb-1 text-xs font-semibold text-copy">Plano</p>
-                <p id="plano" className="py-2 text-sm">
-                  {PLANS[data.organization.plan] || data.organization.plan}
-                </p>
-              </div>
             </div>
 
             <div>
@@ -606,120 +434,10 @@ function SettingsContent() {
                 id="lead-webhook"
                 value={defaultWebhookUrl}
                 onChange={(e) => setDefaultWebhookUrl(e.target.value)}
-                placeholder="https://seu-n8n-no-dokploy.com/webhook/overb2b"
+                placeholder="https://seusistema.com.br/webhook"
                 className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
-          </div>
-
-          <div id="provedores" className="sheet space-y-4">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold text-ink">Provedores de e-mail e validação</h2>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label htmlFor="millionverifier-api-key" className="text-xs font-semibold text-copy">
-                    MillionVerifier API Key
-                  </label>
-                  <Badge variant={integ.millionVerifierConfigured ? 'success' : 'neutral'}>
-                    {integ.millionVerifierConfigured ? 'Ativo' : 'DNS Nativo'}
-                  </Badge>
-                </div>
-                <input
-                  id="millionverifier-api-key"
-                  type="password"
-                  value={millionVerifierApiKey}
-                  onChange={(e) => setMillionVerifierApiKey(e.target.value)}
-                  placeholder={integ.millionVerifierMasked || 'Cole para validação profunda'}
-                  className="w-full border border-rule px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label htmlFor="reoon-api-key" className="text-xs font-semibold text-copy">
-                    Reoon API Key
-                  </label>
-                  <Badge variant={integ.reoonConfigured ? 'success' : 'neutral'}>
-                    {integ.reoonConfigured ? 'Ativo' : 'Não configurado'}
-                  </Badge>
-                </div>
-                <input
-                  id="reoon-api-key"
-                  type="password"
-                  value={reoonApiKey}
-                  onChange={(e) => setReoonApiKey(e.target.value)}
-                  placeholder={integ.reoonMasked || 'Opcional'}
-                  className="w-full border border-rule px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label
-                    htmlFor="zapmail-api-key-google-m365"
-                    className="text-xs font-semibold text-copy"
-                  >
-                    Zapmail API Key (Google/M365)
-                  </label>
-                  <Badge variant={integ.zapmailConfigured ? 'success' : 'neutral'}>
-                    {integ.zapmailConfigured ? 'Ativo' : 'Não configurado'}
-                  </Badge>
-                </div>
-                <input
-                  id="zapmail-api-key-google-m365"
-                  type="password"
-                  value={zapmailApiKey}
-                  onChange={(e) => setZapmailApiKey(e.target.value)}
-                  placeholder={integ.zapmailMasked || 'Provisionamento 1-clique'}
-                  className="w-full border border-rule px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between">
-                  <label htmlFor="maildoso-api-key-smtp" className="text-xs font-semibold text-copy">
-                    Maildoso API Key (SMTP)
-                  </label>
-                  <Badge variant={integ.maildosoConfigured ? 'success' : 'neutral'}>
-                    {integ.maildosoConfigured ? 'Ativo' : 'Não configurado'}
-                  </Badge>
-                </div>
-                <input
-                  id="maildoso-api-key-smtp"
-                  type="password"
-                  value={maildosoApiKey}
-                  onChange={(e) => setMaildosoApiKey(e.target.value)}
-                  placeholder={integ.maildosoMasked || 'Provisionamento 1-clique'}
-                  className="w-full border border-rule px-3 py-2 text-sm"
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <div className="mb-1 flex items-center justify-between">
-                  <label
-                    htmlFor="instantly-api-v2-ponte-warmup-fase-1"
-                    className="text-xs font-semibold text-copy"
-                  >
-                    Instantly API v2 (Ponte Warmup Fase 1)
-                  </label>
-                  <Badge variant={integ.instantlyConfigured ? 'success' : 'neutral'}>
-                    {integ.instantlyConfigured ? 'Ativo' : 'Pool Nativo'}
-                  </Badge>
-                </div>
-                <input
-                  id="instantly-api-v2-ponte-warmup-fase-1"
-                  type="password"
-                  value={instantlyApiKey}
-                  onChange={(e) => setInstantlyApiKey(e.target.value)}
-                  placeholder={integ.instantlyMasked || 'Opcional para modo híbrido'}
-                  className="w-full border border-rule px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
-
             <div className="flex justify-end pt-2">
               <button type="submit" disabled={saving} className="btn disabled:opacity-60">
                 <Save className="h-4 w-4" />
@@ -729,17 +447,6 @@ function SettingsContent() {
           </div>
         </fieldset>
       </form>
-
-      <details className="border-t border-line py-4 text-sm">
-        <summary className="font-semibold">Informações técnicas do ambiente</summary>
-        <p className="mt-3 max-w-prose text-sm leading-relaxed text-muted">
-          O OverB2B roda com 4 containers via <code>docker-compose.yml</code> (<strong>web</strong>,{' '}
-          <strong>worker</strong>, <strong>postgres</strong> e <strong>redis</strong>), integrado ao
-          OverRoi ID (SSO OIDC + Back-Channel Logout + Cofre de IA + Créditos + Equipes/Agência), overlay{' '}
-          <strong>OverAssist</strong> e porta de automação <strong>Bot API / MCP</strong> em{' '}
-          <code>/overroi/v1</code>. Consulte <code>OVERROI-ECOSISTEMA.md</code>.
-        </p>
-      </details>
     </div>
   );
 }

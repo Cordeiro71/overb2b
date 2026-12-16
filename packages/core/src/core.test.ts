@@ -22,8 +22,10 @@ import {
   signSessionToken,
   SsrfBlockedError,
   triageInboundEmail,
+  verifierCredits,
   verifyPassword,
   verifySessionToken,
+  verifyWithMillionVerifier,
   AUTOMATION_PRESETS,
   buildPresetDefinition,
   generateColdEmailCopy,
@@ -369,5 +371,26 @@ test('SSRF webhook guard blocks private IPs, metadata endpoints, HTTP, and crede
     'https://user:pass@hooks.slack.com/services/123',
   ]) {
     await assert.rejects(() => assertSafeWebhookUrl(badUrl), SsrfBlockedError);
+  }
+});
+
+test('a refused validator key says nothing about the address', async () => {
+  const original = globalThis.fetch;
+  const answer = (body: unknown, status = 200) => {
+    globalThis.fetch = (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+  };
+  try {
+    // MillionVerifier answers 200 even when the key is wrong or the balance is over.
+    answer({ result: 'error', resultcode: 4, error: 'Apikey not found' });
+    await assert.rejects(verifyWithMillionVerifier('ana@empresa.com.br', 'x'));
+    await assert.rejects(verifierCredits('millionverifier', 'x'), /KEY_REFUSED/);
+    answer({ status: 'error', reason: 'Invalid API key.' }, 401);
+    await assert.rejects(verifierCredits('reoon', 'x'), /KEY_REFUSED/);
+    answer({ result: 'ok' });
+    assert.equal((await verifyWithMillionVerifier('ana@empresa.com.br', 'x')).status, 'valid');
+    answer({ credits: 250 });
+    assert.equal(await verifierCredits('millionverifier', 'x'), 250);
+  } finally {
+    globalThis.fetch = original;
   }
 });

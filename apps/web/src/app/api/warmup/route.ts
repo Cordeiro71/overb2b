@@ -16,8 +16,8 @@ export async function GET() {
       ]),
       query(
         `select
-           m.id, m.email, m.domain, m.provider, m.mx_group, m.status,
-           m.warmup_enabled, m.warmup_mode, m.warmup_started_at,
+           m.id, m.email, m.domain, m.mx_group, m.status, m.managed,
+           m.warmup_enabled, m.warmup_mode, m.warmup_state, m.warmup_started_at,
            m.warmup_daily_target, m.warmup_ramp_per_day, m.warmup_sent_today,
            m.warmup_score, m.is_seed_pool, m.dns_score, m.bounce_rate,
            c.name as client_name,
@@ -29,8 +29,10 @@ export async function GET() {
         [session.organizationId],
       ),
       query(
-        `select wl.id, wl.subject, wl.status, wl.error_message, wl.created_at,
-                mf.email as from_email, mt.email as to_email
+        // The network mixes organizations. An address of another one is never shown.
+        `select wl.id, wl.subject, wl.status, wl.created_at, mf.email as from_email,
+                case when mf.managed then null else wl.error_message end error_message,
+                case when mt.organization_id=$1 then mt.email end as to_email
          from warmup_logs wl
          join mailboxes mf on mf.id = wl.from_mailbox_id
          join mailboxes mt on mt.id = wl.to_mailbox_id

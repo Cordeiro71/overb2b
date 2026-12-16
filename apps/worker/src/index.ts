@@ -6,6 +6,7 @@ import { closePool, runMigrations } from '@overb2b/core';
 import { processDueCampaignSends, runMailboxMaintenance } from './campaign-scheduler.js';
 import { processDueAutomationRuns } from './automation-engine.js';
 import { syncAllActiveMailboxesImap } from './imap-sync.js';
+import { infraTick } from './infra.js';
 import { runWarmupTick } from './warmup-engine.js';
 
 const REDIS_URL = process.env.REDIS_URL || 'redis://localhost:6379';
@@ -79,6 +80,8 @@ async function start(): Promise<void> {
         }
         case 'commercial-tick':
           return commercialTick();
+        case 'infra-tick':
+          return infraTick();
         case 'history-import': return processHistoryBatch();
         case 'imap-sync': {
           const synced = await syncAllActiveMailboxesImap();
@@ -119,6 +122,7 @@ async function start(): Promise<void> {
   );
 
   await engineQueue.upsertJobScheduler('commercial-schedule', { every: 60_000 }, { name: 'commercial-tick' });
+  await engineQueue.upsertJobScheduler('infra-schedule', { every: 60_000 }, { name: 'infra-tick' });
   await engineQueue.upsertJobScheduler('history-import-schedule',
     { every: 15_000 }, { name: 'history-import' });
 

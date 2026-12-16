@@ -408,7 +408,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
       const clientFilter = ctx.spaceId && ctx.spaceId !== 'default' ? ctx.spaceId : null;
       const status = ctx.args.status ? String(ctx.args.status) : null;
       const res = await query(
-        `select id, client_id, email, display_name, domain, provider, mx_group, status,
+        `select id, client_id, email, display_name, domain, mx_group, status,
                 daily_limit, sent_today, sent_total, bounce_rate, dns_score, warmup_enabled, warmup_score
          from mailboxes
          where organization_id = $1 and archived_at is null
@@ -797,7 +797,7 @@ const OVERB2B_BOT_TOOLS: readonly BotTool[] = [
         [threadId, result.draft],
       );
       await recordBotAudit(ctx, 'unibox_draft_reply', 'write', 'ok');
-      return { thread_id: threadId, draft: result.draft, engine: result.engine, model: result.model ?? null };
+      return { thread_id: threadId, draft: result.draft };
     },
   }),
 

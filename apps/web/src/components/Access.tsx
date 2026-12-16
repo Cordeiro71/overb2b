@@ -84,7 +84,7 @@ export function Access({
           <p>
             {copy?.text ||
               (register
-                ? 'Crie um espaço para gerenciar seus clientes.'
+                ? 'Use o OverRoi ID, a conta única dos apps OverRoi. O plano e o pagamento também ficam nele.'
                 : 'Acesse sua conta para continuar.')}
           </p>
           {error && (
@@ -92,27 +92,30 @@ export function Access({
               {error}
             </p>
           )}
-          {sso && <OverRoiIdButton theme="light" divider href={href} />}
+          {sso && <OverRoiIdButton theme="light" divider={!register} href={href} />}
           {oidcEnabled && !oidcConfigured && (
             <p className="mb-5 text-sm text-warning">OverRoi ID ainda não configurado. Use seu e-mail.</p>
           )}
-          <form onSubmit={onSubmit}>
-            {children}
-            <button type="submit" className={sso ? 'btn secondary' : 'btn'} disabled={loading}>
-              {copy
-                ? loading
-                  ? copy.busy
-                  : copy.action
-                : register
+          {/* New accounts are born in OverRoi ID, where the plan is. */}
+          {!(register && sso) && (
+            <form onSubmit={onSubmit}>
+              {children}
+              <button type="submit" className={sso ? 'btn secondary' : 'btn'} disabled={loading}>
+                {copy
                   ? loading
-                    ? 'Criando organização…'
-                    : 'Criar com e-mail'
-                  : loading
-                    ? 'Entrando…'
-                    : 'Entrar com e-mail'}
-              <ArrowRight />
-            </button>
-          </form>
+                    ? copy.busy
+                    : copy.action
+                  : register
+                    ? loading
+                      ? 'Criando organização…'
+                      : 'Criar com e-mail'
+                    : loading
+                      ? 'Entrando…'
+                      : 'Entrar com e-mail'}
+                <ArrowRight />
+              </button>
+            </form>
+          )}
           <div className="mt-7 text-sm text-muted">
             {copy || register ? 'Já tem uma conta?' : 'Ainda não tem conta?'}{' '}
             <Link href={copy || register ? '/login' : '/register'}>

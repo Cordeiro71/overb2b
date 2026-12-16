@@ -25,30 +25,45 @@
 | Rota | O que faz |
 |---|---|
 | `/login` | Entrada principal com botão oficial **Continuar com OverRoi ID** (`GET /api/auth/overroi`) e login local por e-mail/senha. |
-| `/register` | Criação de conta via OverRoi ID ou organização local. |
+| `/register` | Criação de conta, somente pelo OverRoi ID. Plano e pagamento ficam nele. |
 | `/dashboard` | KPIs de disparos, taxa de resposta, leads interessados, saúde de caixas e volume diário (filtrável por cliente no seletor de Escopo). |
 | `/automations` e `/automations/[id]` | **Estúdio Visual de Fluxos & Sequências** (React Flow em 3 colunas: paleta, canvas, inspetor lateral, validador ao vivo, aba de execuções `runs`, 4 templates B2B e Copywriter IA via OverRoi ID). |
 | `/unibox` | Caixa unificada de respostas recebidas via IMAP com triagem automática de intenção (`interested`, `info_requested`, `ooo`, `not_interested`, `unsubscribe`, `bounce`), geração de rascunho IA e resposta preservando threading RFC 5322. |
 | `/campaigns` e `/campaigns/new` | Campanhas lineares rápidas em etapas com Spintax, variáveis `{{first_name}}` e janela de envio. |
-| `/leads` | Importação CSV (vírgula ou ponto-e-vírgula BR), detecção automática de MX por domínio, validação (DNS nativo / MillionVerifier / Reoon) e lista de supressão (`suppression_list`). |
-| `/mailboxes` | Gestão de caixas SMTP/IMAP (credenciais cifradas em AES-256-GCM), auditoria DNS (SPF/DKIM/DMARC/MX nota 0–100), teste SMTP/IMAP e provisionamento via Zapmail/Maildoso. |
-| `/warmup` | Central de aquecimento nativo cross-domain (ramp-up de 14 dias + resgate da pasta Spam) e ponte híbrida opcional Instantly API v2. |
+| `/leads` | Importação CSV (vírgula ou ponto-e-vírgula BR), detecção automática de MX por domínio, validação dos endereços dentro do limite mensal da conta e lista de supressão (`suppression_list`). |
+| `/mailboxes` | Caixas de envio. **Contratar caixas** (`/mailboxes/buy`) cria caixas Google no domínio do cliente e configura domínio, conexão e aquecimento. **Conectar a que já tenho** liga uma caixa existente. As caixas contratadas podem ser canceladas na lista, e a vaga volta no fim do mês pago. As entregues pela OverRoi são mantidas pelo suporte. |
+| `/warmup` | Progresso do aquecimento de cada caixa: dia, mensagens do dia e parte que chegou à caixa de entrada em 14 dias. A caixa contratada é liberada depois de 14 dias com pelo menos 90% na caixa de entrada. |
 | `/clients` | Gestão multi-cliente (agência/SaaS), perfil ICP, webhook HTTPS de leads quentes (com guarda SSRF) e vínculo de pagador OverRoi ID (`payer_overroi_sub`). |
-| `/settings` | Painel **OverRoi ID & Roteamento Central de IA** (vínculo OIDC `/api/auth/overroi/link`, status do Cofre de Chaves de IA, consumo 30d, sincronização de Equipes e Agência), webhook padrão e chaves opcionais de infraestrutura de e-mail. |
+| `/settings` | **Organização**: plano e uso dos limites, equipe e convites, vínculo com o OverRoi ID, uso e saldo de créditos de IA, sincronização de Equipes e Agência e webhook de leads interessados. |
 
 ---
 
-## 3. Roteamento Central de IA (OverRoi ID)
+## 3. Planos e limites
 
-- O OverB2B **não armazena chaves de IA** no banco nem aceita chaves de IA na tela Configurações.
-- Todas as chamadas de IA (`triage` da Unibox, `draft` da Unibox e `copywriter` do Estúdio de Fluxos) passam por `runRoutedAiCompletion()` em `packages/core/src/overroi/ai-router.ts`:
-  1. Verifica direitos/créditos (`getEntitlements` + `hasCredits` + `payerSub`) quando `OVERROI_ENTITLEMENTS=on`.
-  2. Obtém a chave de provedor (`openrouter` por padrão) no **Cofre do OverRoi ID** (`GET /api/v1/ai/keys`) quando `OVERROI_AI_KEYS_SOURCE=id`, com cache + fallback stale + reserva `OPENROUTER_API_KEY` + fallback heurístico PT-BR.
-  3. Envia `usage: { include: true }` ao OpenRouter, calcula `costUsdMicros` (incluindo `upstream_inference_cost` em BYOK), debita via `POST /api/v1/ai/charge` (com `idempotencyKey` e `actorSub`) e registra auditoria em `ai_usage_logs`.
+- O plano fica no **OverRoi ID** e define quantas caixas, validações por mês, usuários, domínios e créditos de IA a conta tem.
+- Sem plano, a pessoa organiza clientes e contatos, mas não envia, não valida e não usa a IA.
+- Ao bater um limite, o app explica e leva para os planos. Depois de mudar de plano, use **Atualizar** em Organização.
+
+### Contratar caixas
+
+1. Escolher o domínio. Use um domínio só para prospecção: o site e o e-mail que já usam esse domínio param.
+2. Se ele estiver na Cloudflare, um token configura tudo. Em outro lugar, a pessoa troca os servidores DNS uma vez, em até 24 horas.
+3. Informar os nomes das caixas, até 5 por domínio, e confirmar.
+4. O app cria, conecta e aquece por 14 dias. Depois, cada caixa envia até 15 e-mails por dia.
+
+Caixas Microsoft ainda não estão disponíveis.
+
+## 4. Inteligência artificial
+
+- A IA classifica as respostas, sugere retornos e escreve mensagens. O uso e o saldo de créditos aparecem em **Organização**.
+- Plano e créditos são gerenciados no **OverRoi ID**. O OverB2B não pede nem guarda chaves de IA.
+- Sem créditos ou com a IA indisponível, o app continua em modo básico, com regras próprias para classificar respostas.
+
+> **Regra para quem responde clientes:** não informe quais fornecedores, modelos, custos ou serviços de terceiros o OverB2B utiliza. Para validação, caixas prontas e aquecimento, oriente a pessoa a falar com o suporte.
 
 ---
 
-## 4. Bot API / MCP (`/overroi/v1`)
+## 5. Bot API / MCP (`/overroi/v1`)
 
 Habilitada por `OVERB2B_BOT_API_ENABLED=true` e `OVERB2B_API_CLIENT_IDS=overroi-bots` usando `@overroi/connect@0.7.3` (`createBotApi`):
 
@@ -66,7 +81,7 @@ Habilitada por `OVERB2B_BOT_API_ENABLED=true` e `OVERB2B_API_CLIENT_IDS=overroi-
 
 ---
 
-## 5. Segurança e Isolamento
+## 6. Segurança e Isolamento
 
 - Isolamento multi-tenant obrigatório por `organization_id` e escopo opcional por `client_id`.
 - Credenciais SMTP/IMAP e chaves de infraestrutura cifradas em repouso com AES-256-GCM (`CREDENTIALS_ENCRYPTION_KEY`).

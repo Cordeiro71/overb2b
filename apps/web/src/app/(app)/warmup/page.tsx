@@ -18,10 +18,11 @@ interface WarmupData {
     id: string;
     email: string;
     domain: string;
-    provider: string;
+    managed: boolean;
     status: string;
     warmup_enabled: boolean;
     warmup_mode: string;
+    warmup_state: string | null;
     warmup_days: number;
     warmup_daily_target: number;
     warmup_sent_today: number;
@@ -33,7 +34,7 @@ interface WarmupData {
   logs: Array<{
     id: string;
     from_email: string;
-    to_email: string;
+    to_email: string | null;
     subject: string;
     status: string;
     error_message: string | null;
@@ -90,6 +91,11 @@ export default function WarmupPage() {
     return <div className="h-48 animate-pulse bg-line" />;
   }
 
+  // The exchange between the organization's own mailboxes only matters to who uses it.
+  const native =
+    data.strategy !== 'hybrid' ||
+    data.mailboxes.some((m) => m.warmup_enabled && m.warmup_mode === 'native');
+
   return (
     <div className="space-y-6">
       <div>
@@ -98,67 +104,73 @@ export default function WarmupPage() {
       </div>
       <SendingNav />
 
-      <div className="metrics warmup">
-        <Metric
-          label="Caixas na rede nativa"
-          value={data.networkPool.totalMailboxes}
-          sublabel={`${data.networkPool.seedMailboxes} contas semente dedicadas`}
-        />
-        <Metric
-          label="Domínios distintos"
-          value={data.networkPool.uniqueDomains}
-          sublabel="Contas de domínios diferentes"
-        />
-        <Metric
-          label="Estratégia ativa"
-          value={
-            data.strategy === 'hybrid'
-              ? 'Híbrida'
-              : data.strategy === 'native_pool'
-                ? 'Pool Nativo 100%'
-                : 'Externo (API)'
-          }
-          sublabel="Toda a organização"
-          tone="success"
-        />
-      </div>
+      {native && (
+        <>
+          <div className="metrics warmup">
+            <Metric
+              label="Caixas trocando entre si"
+              value={data.networkPool.totalMailboxes}
+              sublabel={`${data.networkPool.seedMailboxes} contas semente dedicadas`}
+            />
+            <Metric
+              label="Domínios distintos"
+              value={data.networkPool.uniqueDomains}
+              sublabel="Contas de domínios diferentes"
+            />
+            <Metric
+              label="Estratégia ativa"
+              value={
+                data.strategy === 'hybrid'
+                  ? 'Por caixa'
+                  : data.strategy === 'native_pool'
+                    ? 'Só entre as suas caixas'
+                    : 'Parada'
+              }
+              sublabel="Toda a organização"
+              tone="success"
+            />
+          </div>
 
-      {/* Strategy selector */}
-      <div className="sheet">
-        <h2 className="mb-3 text-sm font-semibold text-ink">Estratégia de aquecimento</h2>
-        <div className="grid gap-3 md:grid-cols-3">
-          {[
-            {
-              id: 'hybrid' as const,
-              title: 'Híbrida',
-              desc: 'Mantém o modo de cada caixa.',
-            },
-            {
-              id: 'native_pool' as const,
-              title: 'Pool nativo',
-              desc: 'Usa as caixas configuradas para aquecimento nativo.',
-            },
-            {
-              id: 'external_only' as const,
-              title: 'Externa',
-              desc: 'Suspende o aquecimento nativo. Confira a conexão de cada caixa no Instantly.',
-            },
-          ].map((opt) => (
-            <button
-              key={opt.id}
-              disabled={saving || !data.canManage}
-              aria-pressed={data.strategy === opt.id}
-              onClick={() => updateStrategy(opt.id)}
-              className={`border p-4 text-left transition ${
-                data.strategy === opt.id ? 'border-accent bg-positive/60' : 'border-line hover:bg-soft'
-              }`}
-            >
-              <p className="text-sm font-bold text-ink">{opt.title}</p>
-              <p className="mt-1 text-xs text-copy">{opt.desc}</p>
-            </button>
-          ))}
-        </div>
-      </div>
+          {/* Strategy selector */}
+          <div className="sheet">
+            <h2 className="mb-3 text-sm font-semibold text-ink">Estratégia de aquecimento</h2>
+            <div className="grid gap-3 md:grid-cols-3">
+              {[
+                {
+                  id: 'hybrid' as const,
+                  title: 'Por caixa',
+                  desc: 'Cada caixa segue o modo escolhido nela.',
+                },
+                {
+                  id: 'native_pool' as const,
+                  title: 'Só entre as suas caixas',
+                  desc: 'As caixas da organização trocam mensagens entre si.',
+                },
+                {
+                  id: 'external_only' as const,
+                  title: 'Parada',
+                  desc: 'Suspende o aquecimento daqui. Use quando outro serviço já aquece as caixas.',
+                },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  disabled={saving || !data.canManage}
+                  aria-pressed={data.strategy === opt.id}
+                  onClick={() => updateStrategy(opt.id)}
+                  className={`border p-4 text-left transition ${
+                    data.strategy === opt.id
+                      ? 'border-accent bg-positive/60'
+                      : 'border-line hover:bg-soft'
+                  }`}
+                >
+                  <p className="text-sm font-bold text-ink">{opt.title}</p>
+                  <p className="mt-1 text-xs text-copy">{opt.desc}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Ramp progress table */}
       <div className="data-table">
@@ -185,7 +197,12 @@ export default function WarmupPage() {
                     <td data-label="Caixa" className="px-5 py-3.5">
                       <p className="font-semibold text-ink">{m.email}</p>
                       <p className="text-xs text-muted">
-                        {m.client_name || 'Pool Semente'} • Modo: {m.warmup_mode}
+                        {m.client_name || 'Todos os clientes'} •{' '}
+                        {
+                          { external: 'Automático', native: 'Entre as suas caixas', off: 'Desativado' }[
+                            m.warmup_mode
+                          ]
+                        }
                       </p>
                     </td>
                     <td data-label="Status" className="px-4 py-3.5">
@@ -211,7 +228,9 @@ export default function WarmupPage() {
                     </td>
                     <td data-label="Entrada em 14 dias" className="px-4 py-3.5">
                       {m.warmup_score === null ? (
-                        <span className="text-xs text-muted">Em medição</span>
+                        <span className="text-xs text-muted">
+                          {m.warmup_mode === 'external' && !m.warmup_state ? 'Começando' : 'Em medição'}
+                        </span>
                       ) : (
                         <span
                           title="Mensagens de aquecimento que chegaram à caixa de entrada"
@@ -229,6 +248,7 @@ export default function WarmupPage() {
                       <button
                         disabled={
                           !data.canManage ||
+                          m.managed ||
                           m.warmup_mode === 'off' ||
                           (data.strategy === 'external_only' && m.warmup_mode === 'native')
                         }
@@ -261,50 +281,54 @@ export default function WarmupPage() {
         </div>
       </div>
 
-      {/* Recent Warmup Logs */}
-      <div className="sheet">
-        <h2 className="mb-3 text-sm font-semibold text-ink">Trocas recentes no pool nativo</h2>
-        {data.logs.length === 0 ? (
-          <p className="text-xs text-muted">
-            Nenhum evento de warmup nativo ainda. Conecte pelo menos 2 caixas em domínios diferentes para
-            o worker iniciar as trocas automaticamente.
-          </p>
-        ) : (
-          <div className="divide-y divide-line text-xs">
-            {data.logs.map((l) => (
-              <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                <div>
-                  <span className="font-semibold text-ink">{l.from_email}</span>
-                  <span className="mx-1.5 text-muted">→</span>
-                  <span className="font-semibold text-ink">{l.to_email}</span>
-                  <span className="ml-2 text-muted">“{l.subject}”</span>
+      {native && (
+        <div className="sheet">
+          <h2 className="mb-3 text-sm font-semibold text-ink">Trocas recentes entre as suas caixas</h2>
+          {data.logs.length === 0 ? (
+            <p className="text-xs text-muted">
+              Nenhuma troca ainda. Conecte pelo menos 2 caixas, de preferência em domínios diferentes.
+            </p>
+          ) : (
+            <div className="divide-y divide-line text-xs">
+              {data.logs.map((l) => (
+                <div key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <div>
+                    <span className="font-semibold text-ink">{l.from_email}</span>
+                    <span className="mx-1.5 text-muted">→</span>
+                    <span className="font-semibold text-ink">{l.to_email || 'Rede de aquecimento'}</span>
+                    <span className="ml-2 text-muted">“{l.subject}”</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge
+                      variant={
+                        l.status === 'rescued_from_spam'
+                          ? 'success'
+                          : l.status === 'failed'
+                            ? 'danger'
+                            : 'info'
+                      }
+                    >
+                      {{
+                        failed: 'Falhou',
+                        sent: 'Enviada',
+                        delivered: 'Chegou à entrada',
+                        replied: 'Respondida',
+                        rescued_from_spam: 'Retirada do spam',
+                      }[l.status] || l.status}
+                    </Badge>
+                    {l.error_message && (
+                      <span className="text-danger break-words">{l.error_message}</span>
+                    )}
+                    <span className="text-muted">
+                      {new Date(l.created_at).toLocaleTimeString('pt-BR')}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Badge
-                    variant={
-                      l.status === 'rescued_from_spam'
-                        ? 'success'
-                        : l.status === 'failed'
-                          ? 'danger'
-                          : 'info'
-                    }
-                  >
-                    {{
-                      failed: 'Falhou',
-                      sent: 'Enviada',
-                      delivered: 'Chegou à entrada',
-                      replied: 'Respondida',
-                      rescued_from_spam: 'Retirada do spam',
-                    }[l.status] || l.status}
-                  </Badge>
-                  {l.error_message && <span className="text-danger break-words">{l.error_message}</span>}
-                  <span className="text-muted">{new Date(l.created_at).toLocaleTimeString('pt-BR')}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -84,7 +84,7 @@ export async function refreshWarmupScores(): Promise<void> {
        where created_at>now()-interval '14 days' and (landed is not null or status='failed') group by 1
      ), scored as (
        select m.id,case when s.total>=5 then round(100.0*s.inbox/s.total,2) end score
-       from mailboxes m left join measured s on s.id=m.id
+       from mailboxes m left join measured s on s.id=m.id where m.warmup_mode<>'external'
      )
      update mailboxes m set warmup_score=s.score from scored s
      where s.id=m.id and m.warmup_score is distinct from s.score`,

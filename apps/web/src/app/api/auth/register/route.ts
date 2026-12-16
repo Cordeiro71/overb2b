@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { hashPassword, query, withTransaction } from '@overb2b/core';
+import {
+  getOverRoiConfig,
+  hashPassword,
+  hasOverRoiServerCredentials,
+  query,
+  withTransaction,
+} from '@overb2b/core';
 import { createAccountLink, limitAccess, sendSystemMail, systemMailReady } from '@/lib/access';
 import { ensureDbReady, handleApiError, setSessionCookie } from '@/lib/auth';
 
@@ -27,6 +33,10 @@ function slugify(text: string): string {
 export async function POST(req: Request) {
   try {
     await ensureDbReady();
+    // Plans, limits and payment live in OverRoi ID. An account without it could not use anything.
+    const cfg = getOverRoiConfig();
+    if (cfg.oidcEnabled && hasOverRoiServerCredentials(cfg))
+      return Response.json({ error: 'Crie a sua conta com o OverRoi ID.' }, { status: 403 });
     const body = registerSchema.parse(await req.json());
     const normalizedEmail = body.email.trim().toLowerCase();
     const blocked = await limitAccess(req, 'register', normalizedEmail);

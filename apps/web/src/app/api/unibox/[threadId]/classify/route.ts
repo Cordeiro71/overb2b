@@ -1,10 +1,7 @@
 import { query, triageInboundEmail } from '@overb2b/core';
 import { handleApiError, requireSession, resolveAiCallContext } from '@/lib/auth';
 
-export async function POST(
-  _req: Request,
-  context: { params: Promise<{ threadId: string }> },
-) {
+export async function POST(_req: Request, context: { params: Promise<{ threadId: string }> }) {
   try {
     const session = await requireSession();
     const { threadId } = await context.params;
@@ -48,7 +45,7 @@ export async function POST(
       [threadId, triage.category, triage.confidence, triage.summary, triage.suggestedReply],
     );
 
-    return Response.json({ triage });
+    return Response.json({ triage: { category: triage.category, summary: triage.summary } });
   } catch (err) {
     return handleApiError(err);
   }

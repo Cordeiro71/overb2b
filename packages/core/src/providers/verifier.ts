@@ -30,8 +30,10 @@ export async function verifyWithMillionVerifier(
   if (!res.ok) {
     throw new Error(`MillionVerifier HTTP ${res.status}`);
   }
-  const data = (await res.json()) as { result?: string; subresult?: string };
+  const data = (await res.json()) as { result?: string; subresult?: string; error?: string };
   const result = (data.result || '').toLowerCase();
+  // A wrong key or an empty balance also answers 200. It says nothing about the address.
+  if (!result || result === 'error') throw new Error(`MillionVerifier: ${data.error || 'sem resultado'}`);
 
   if (result === 'ok') {
     return { email, status: 'valid', provider: 'millionverifier', detail: data.subresult };
@@ -45,17 +47,15 @@ export async function verifyWithMillionVerifier(
   return { email, status: 'risky', provider: 'millionverifier', detail: data.result };
 }
 
-export async function verifyWithReoon(
-  email: string,
-  apiKey: string,
-): Promise<EmailVerificationResult> {
+export async function verifyWithReoon(email: string, apiKey: string): Promise<EmailVerificationResult> {
   const url = `https://emailverifier.reoon.com/api/v1/verify?email=${encodeURIComponent(email)}&key=${encodeURIComponent(apiKey)}&mode=power`;
   const res = await fetch(url, { signal: AbortSignal.timeout(12_000) });
   if (!res.ok) {
     throw new Error(`Reoon HTTP ${res.status}`);
   }
-  const data = (await res.json()) as { status?: string };
+  const data = (await res.json()) as { status?: string; reason?: string };
   const status = (data.status || '').toLowerCase();
+  if (!status || status === 'error') throw new Error(`Reoon: ${data.reason || 'sem resultado'}`);
 
   if (status === 'safe' || status === 'valid') {
     return { email, status: 'valid', provider: 'reoon', detail: status };
@@ -98,11 +98,32 @@ export async function verifyNativeMxSyntax(email: string): Promise<EmailVerifica
   };
 }
 
+/** Remaining credits, or null when the provider does not inform them. Throws when the key is refused. */
+export async function verifierCredits(
+  provider: 'millionverifier' | 'reoon',
+  apiKey: string,
+): Promise<number | null> {
+  const key = encodeURIComponent(apiKey);
+  const res = await fetch(
+    provider === 'millionverifier'
+      ? `https://api.millionverifier.com/api/v3/credits?api=${key}`
+      : `https://emailverifier.reoon.com/api/v1/check-account-balance/?key=${key}`,
+    { signal: AbortSignal.timeout(10_000) },
+  );
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok || data.result === 'error' || data.status === 'error') throw new Error('KEY_REFUSED');
+  const credits =
+    provider === 'millionverifier'
+      ? Number(data.credits)
+      : Number(data.remaining_daily_credits || 0) + Number(data.remaining_instant_credits || 0);
+  return Number.isFinite(credits) ? credits : null;
+}
+
 export async function verifyEmailAddress(
   email: string,
   keys: { millionVerifierApiKey?: string; reoonApiKey?: string },
 ): Promise<EmailVerificationResult> {
-  const mvKey = keys.millionVerifierApiKey || process.env.MILLIONVERIFIER_API_KEY;
+  const mvKey = keys.millionVerifierApiKey;
   if (mvKey) {
     try {
       return await verifyWithMillionVerifier(email, mvKey);
@@ -111,7 +132,7 @@ export async function verifyEmailAddress(
     }
   }
 
-  const reoonKey = keys.reoonApiKey || process.env.REOON_API_KEY;
+  const reoonKey = keys.reoonApiKey;
   if (reoonKey) {
     try {
       return await verifyWithReoon(email, reoonKey);

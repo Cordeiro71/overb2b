@@ -1,4 +1,7 @@
 'use client';
+
+import Link from 'next/link';
+import { Pending } from './Pending';
 import { SendingNav } from '@/components/SectionNav';
 
 import React, { useEffect, useState } from 'react';
@@ -6,7 +9,6 @@ import { send, sources, useData } from '@/lib/data';
 import { EditMailbox, Unconfirmed } from './Edit';
 import {
   CheckCircle2,
-  CloudLightning,
   Flame,
   Pencil,
   Plus,
@@ -49,6 +51,8 @@ interface MailboxRow {
     recommendations?: string[];
   };
   last_error: string | null;
+  managed: boolean;
+  purchased: boolean;
   unconfirmed: number;
 }
 
@@ -73,25 +77,15 @@ const SMTP_PRESETS = {
     imapSecure: true,
     dailyLimit: 25,
   },
-  maildoso: {
-    provider: 'maildoso',
-    smtpHost: 'smtp.maildoso.com',
+  smtp: {
+    provider: 'smtp',
+    smtpHost: '',
     smtpPort: 587,
     smtpSecure: false,
-    imapHost: 'imap.maildoso.com',
+    imapHost: '',
     imapPort: 993,
     imapSecure: true,
-    dailyLimit: 15,
-  },
-  mailpit: {
-    provider: 'smtp',
-    smtpHost: 'mailpit',
-    smtpPort: 1025,
-    smtpSecure: false,
-    imapHost: 'mailpit',
-    imapPort: 1143,
-    imapSecure: false,
-    dailyLimit: 50,
+    dailyLimit: 20,
   },
 } as const;
 
@@ -101,7 +95,10 @@ export default function MailboxesPage() {
     data,
     error,
     reload: load,
-  } = useData<{ mailboxes: MailboxRow[] }>(sources.mailboxes(selectedClientId), { every: 60_000 });
+  } = useData<{ mailboxes: MailboxRow[]; store: boolean; managedWarmup: boolean }>(
+    sources.mailboxes(selectedClientId),
+    { every: 60_000 },
+  );
   const mailboxes = data?.mailboxes || [];
   const [editing, edit] = useState<MailboxRow>();
   useEffect(() => {
@@ -114,7 +111,6 @@ export default function MailboxesPage() {
   }, []);
 
   const [connectOpen, setConnectOpen] = useState(false);
-  const [provisionOpen, setProvisionOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -138,17 +134,6 @@ export default function MailboxesPage() {
     warmupEnabled: true,
     warmupMode: 'native',
     skipWarmupLock: false,
-  });
-
-  // Provision 1-click form
-  const [provForm, setProvForm] = useState({
-    clientId: '',
-    vendor: 'zapmail',
-    domain: '',
-    count: 3,
-    firstNamePrefix: 'Lucas',
-    lastNamePrefix: 'Comercial',
-    providerType: 'google',
   });
 
   function applyPreset(key: keyof typeof SMTP_PRESETS) {
@@ -182,11 +167,9 @@ export default function MailboxesPage() {
         }),
       });
       const data = (await res.json()) as {
-        externalWarmupNote?: string;
-        externalWarmupFailed?: boolean;
         mailbox?: { id: string };
         error?: string;
-        dnsReport?: { score: number };
+        dnsScore?: number;
       };
       if (!res.ok) {
         setToast({ type: 'err', text: data.error || 'Erro ao conectar caixa' });
@@ -200,56 +183,8 @@ export default function MailboxesPage() {
             .catch(() => false)
         : false;
       setToast({
-        type: data.externalWarmupFailed || !connection ? 'err' : 'ok',
-        text: `Caixa cadastrada · DNS ${data.dnsReport?.score ?? 0}/100. ${connection ? 'Envio autenticado.' : 'Não foi possível autenticar o envio. Confira as credenciais.'} ${data.externalWarmupNote || ''}`,
-      });
-    } catch {
-      setToast({
-        type: 'err',
-        text: 'Falha na conexão. Confira as caixas existentes antes de tentar novamente.',
-      });
-      return;
-    } finally {
-      setSubmitting(false);
-    }
-    await load();
-  }
-
-  async function handleProvision(e: React.FormEvent) {
-    e.preventDefault();
-    setToast(null);
-    if (submitting) return;
-    setSubmitting(true);
-    try {
-      if (
-        !confirm(
-          'Provisionar ' +
-            provForm.count +
-            ' caixas em ' +
-            provForm.domain +
-            ' para ' +
-            (clients.find((c) => c.id === selectedClientId)?.name || 'uso compartilhado na organização') +
-            '? O fornecedor poderá cobrar pela criação.',
-        )
-      )
-        return;
-      const res = await fetch('/api/mailboxes/provision', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...provForm,
-          clientId: provForm.clientId || selectedClientId || null,
-        }),
-      });
-      const data = (await res.json()) as { error?: string; count?: number };
-      if (!res.ok) {
-        setToast({ type: 'err', text: data.error || 'Erro no provisionamento' });
-        return;
-      }
-      setProvisionOpen(false);
-      setToast({
-        type: 'ok',
-        text: `${data.count || 0} caixa(s) provisionada(s) e colocadas em aquecimento automático!`,
+        type: connection ? 'ok' : 'err',
+        text: `Caixa cadastrada · DNS ${data.dnsScore ?? 0}/100. ${connection ? 'Envio autenticado.' : 'Não foi possível autenticar o envio. Confira as credenciais.'}`,
       });
     } catch {
       setToast({
@@ -308,15 +243,18 @@ export default function MailboxesPage() {
   async function handleDelete(mb: MailboxRow) {
     if (
       !confirm(
-        'Remover ' +
-          mb.email +
-          '? Os envios param e a senha é apagada. As conversas e os resultados continuam disponíveis, e conectar a caixa de novo retoma o histórico.',
+        mb.purchased
+          ? `Cancelar ${mb.email}? Os envios param agora e a caixa não renova. A vaga volta para o seu plano no fim do mês já pago.`
+          : `Remover ${mb.email}? Os envios param e a senha é apagada. As conversas e os resultados continuam disponíveis, e conectar a caixa de novo retoma o histórico.`,
       )
     )
       return;
     try {
       await send(`/api/mailboxes/${mb.id}`, 'DELETE');
-      setToast({ type: 'ok', text: mb.email + ' removida. As conversas foram mantidas.' });
+      setToast({
+        type: 'ok',
+        text: `${mb.email} ${mb.purchased ? 'cancelada' : 'removida'}. As conversas foram mantidas.`,
+      });
     } catch (e) {
       setToast({ type: 'err', text: (e as Error).message });
     }
@@ -334,33 +272,34 @@ export default function MailboxesPage() {
             <button
               onClick={() => {
                 setToast(null);
-                setProvisionOpen(true);
-              }}
-              className="btn secondary"
-            >
-              <CloudLightning className="h-4 w-4" />
-              Provisionar caixas
-            </button>
-            <button
-              onClick={() => {
-                setToast(null);
-                setForm((current) => ({ ...current, clientId: selectedClientId }));
+                setForm((current) => ({
+                  ...current,
+                  clientId: selectedClientId,
+                  warmupMode: data?.managedWarmup ? 'external' : 'native',
+                }));
                 setConnectOpen(true);
               }}
-              className="btn"
+              className={data?.store ? 'btn secondary' : 'btn'}
             >
-              <Plus className="h-4 w-4" />
-              Conectar caixa
+              Conectar a que já tenho
             </button>
+            {data?.store && (
+              <Link href="/mailboxes/buy" className="btn">
+                <Plus className="h-4 w-4" />
+                Contratar caixas
+              </Link>
+            )}
           </div>
         )}
       </div>
       <SendingNav />
+      {canManage && <Pending changed={load} />}
       <Unconfirmed canManage={canManage} changed={load} />
       {editing && (
         <EditMailbox
           mailbox={editing}
           close={() => edit(undefined)}
+          managedWarmup={Boolean(data?.managedWarmup)}
           saved={(text, ok) => {
             edit(undefined);
             setToast({ type: ok ? 'ok' : 'err', text });
@@ -411,8 +350,9 @@ export default function MailboxesPage() {
               ) : mailboxes.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-5 py-12 text-center text-muted">
-                    Nenhuma caixa conectada. Clique em <strong>Conectar caixa</strong> ou{' '}
-                    <strong>Provisionar caixas</strong>.
+                    {data.store
+                      ? 'Nenhuma caixa ainda. Contrate caixas novas ou conecte as que você já tem.'
+                      : 'Nenhuma caixa ainda. Conecte as que você já tem.'}
                   </td>
                 </tr>
               ) : (
@@ -426,7 +366,8 @@ export default function MailboxesPage() {
                       <td data-label="Caixa e cliente" className="px-5 py-4">
                         <p className="font-semibold text-ink">{mb.email}</p>
                         <p className="text-xs text-muted">
-                          {mb.display_name} • {mb.client_name || 'Pool Compartilhado'}
+                          {mb.display_name} • {mb.client_name || 'Todos os clientes'}
+                          {mb.managed && ' • Gerenciada pela OverRoi'}
                         </p>
                         {mb.last_error && <p className="mt-1 text-xs text-danger">{mb.last_error}</p>}
                       </td>
@@ -435,7 +376,7 @@ export default function MailboxesPage() {
                       </td>
                       <td data-label="Status" className="px-4 py-4">
                         <MailboxStatusBadge status={mb.status} />
-                        {canManage && ['warming', 'paused_bounce'].includes(mb.status) && (
+                        {canManage && !mb.managed && ['warming', 'paused_bounce'].includes(mb.status) && (
                           <button
                             onClick={() => release(mb)}
                             className="mt-1 block text-left text-[11px] font-medium text-accent hover:underline"
@@ -443,7 +384,7 @@ export default function MailboxesPage() {
                             {mb.status === 'warming' ? 'Liberar para campanhas' : 'Reativar envios'}
                           </button>
                         )}
-                        {canManage && mb.status === 'error' && (
+                        {canManage && !mb.managed && mb.status === 'error' && (
                           <button
                             onClick={() => edit(mb)}
                             className="mt-1 block text-left text-[11px] font-medium text-accent hover:underline"
@@ -538,13 +479,15 @@ export default function MailboxesPage() {
                             >
                               <Wifi className="h-3.5 w-3.5" />
                             </button>
-                            <button
-                              onClick={() => handleDelete(mb)}
-                              title="Remover"
-                              className="border border-line px-2.5 py-1.5 text-xs text-muted hover:border-line hover:bg-negative hover:text-danger"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {(!mb.managed || mb.purchased) && (
+                              <button
+                                onClick={() => handleDelete(mb)}
+                                title={mb.purchased ? 'Cancelar caixa' : 'Remover'}
+                                className="border border-line px-2.5 py-1.5 text-xs text-muted hover:border-line hover:bg-negative hover:text-danger"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                           </div>
                         )}
                       </td>
@@ -565,12 +508,12 @@ export default function MailboxesPage() {
           setForm((f) => ({ ...f, password: '' }));
         }}
         title="Conectar caixa de e-mail"
-        subtitle="Credenciais criptografadas em AES-256-GCM. DNS auditado automaticamente ao salvar."
+        subtitle="A senha é guardada criptografada. O domínio é conferido ao salvar."
         maxWidth="max-w-2xl"
       >
         <div className="mb-4 flex flex-wrap gap-2">
           <span className="text-xs font-semibold text-muted self-center">Preencher com</span>
-          {(['google', 'microsoft', 'maildoso', 'mailpit'] as const).map((k) => (
+          {(['google', 'microsoft', 'smtp'] as const).map((k) => (
             <button
               key={k}
               type="button"
@@ -584,9 +527,7 @@ export default function MailboxesPage() {
                 ? 'Google Workspace'
                 : k === 'microsoft'
                   ? 'Microsoft 365'
-                  : k === 'maildoso'
-                    ? 'Maildoso SMTP'
-                    : 'Mailpit (Dev Local)'}
+                  : 'Outro provedor'}
             </button>
           ))}
         </div>
@@ -603,7 +544,7 @@ export default function MailboxesPage() {
                 onChange={(e) => setForm({ ...form, clientId: e.target.value })}
                 className="w-full border border-rule px-3 py-2 text-sm"
               >
-                <option value="">Pool Compartilhado / Semente</option>
+                <option value="">Compartilhada entre clientes</option>
                 {clients.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -620,7 +561,7 @@ export default function MailboxesPage() {
                 required
                 value={form.displayName}
                 onChange={(e) => setForm({ ...form, displayName: e.target.value })}
-                placeholder="Lucas | Sua Empresa"
+                placeholder="Ana | Sua Empresa"
                 className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
@@ -644,7 +585,7 @@ export default function MailboxesPage() {
                 required
                 value={form.email}
                 onChange={(e) => setForm({ ...form, email: e.target.value, username: e.target.value })}
-                placeholder="lucas@tryempresa.com"
+                placeholder="ana@suaempresa.com.br"
                 className="w-full border border-rule px-3 py-2 text-sm"
               />
             </div>
@@ -667,9 +608,9 @@ export default function MailboxesPage() {
             </div>
           </div>
 
-          <details>
+          <details key={form.provider} open={form.provider === 'smtp'}>
             <summary className="cursor-pointer text-sm">
-              Servidores de envio e leitura · {form.smtpHost}
+              Servidores de envio e leitura{form.smtpHost && ' · ' + form.smtpHost}
             </summary>
             <div className="grid gap-3 sm:grid-cols-4">
               <div className="sm:col-span-3">
@@ -752,8 +693,8 @@ export default function MailboxesPage() {
                 onChange={(e) => setForm({ ...form, warmupMode: e.target.value })}
                 className="w-full border border-rule px-3 py-2 text-sm"
               >
-                <option value="native">Pool Nativo OverB2B</option>
-                <option value="external">Externo · Instantly</option>
+                {data?.managedWarmup && <option value="external">Automático</option>}
+                <option value="native">Só entre as suas caixas</option>
                 <option value="off">Desativado</option>
               </select>
             </div>
@@ -781,123 +722,6 @@ export default function MailboxesPage() {
             <button type="submit" disabled={submitting} className="btn">
               <CheckCircle2 className="h-4 w-4" />
               {submitting ? 'Conectando…' : 'Salvar e auditar DNS'}
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Provision 1-Click Modal */}
-      <Modal
-        open={provisionOpen}
-        onClose={() => setProvisionOpen(false)}
-        title="Provisionar caixas de e-mail"
-        subtitle="Crie caixas Google Workspace, Microsoft 365 ou SMTP com DNS automático via Zapmail ou Maildoso."
-      >
-        <form onSubmit={handleProvision} className="space-y-4">
-          <div className="bg-soft p-3 text-xs text-ink">
-            Configure sua chave <strong>Zapmail</strong> ou <strong>Maildoso</strong> em{' '}
-            <em>Configurações → Integrações</em> para disparar a criação real. No modo SaaS, você revende
-            cada caixa com margem recorrente.
-          </div>
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="fornecedor" className="mb-1 block text-xs font-semibold text-copy">
-                Fornecedor
-              </label>
-              <select
-                id="fornecedor"
-                value={provForm.vendor}
-                onChange={(e) => setProvForm({ ...provForm, vendor: e.target.value })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              >
-                <option value="zapmail">Zapmail (Google / Microsoft 365)</option>
-                <option value="maildoso">Maildoso (SMTP Dedicado / Google)</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="tipo-de-caixa" className="mb-1 block text-xs font-semibold text-copy">
-                Tipo de caixa
-              </label>
-              <select
-                id="tipo-de-caixa"
-                value={provForm.providerType}
-                onChange={(e) => setProvForm({ ...provForm, providerType: e.target.value })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              >
-                <option value="google">Google Workspace</option>
-                <option value="microsoft">Microsoft 365 (Outlook)</option>
-                <option value="smtp">SMTP Privado</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid sm:grid-cols-3 gap-3">
-            <div className="col-span-2">
-              <label htmlFor="dominio-secundario" className="mb-1 block text-xs font-semibold text-copy">
-                Domínio secundário *
-              </label>
-              <input
-                id="dominio-secundario"
-                required
-                value={provForm.domain}
-                onChange={(e) => setProvForm({ ...provForm, domain: e.target.value })}
-                placeholder="tryminhaempresa.com"
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="qtd-caixas" className="mb-1 block text-xs font-semibold text-copy">
-                Qtd. Caixas
-              </label>
-              <input
-                id="qtd-caixas"
-                type="number"
-                min={1}
-                max={10}
-                value={provForm.count}
-                onChange={(e) => setProvForm({ ...provForm, count: Number(e.target.value) })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="primeiro-nome" className="mb-1 block text-xs font-semibold text-copy">
-                Primeiro nome
-              </label>
-              <input
-                id="primeiro-nome"
-                required
-                value={provForm.firstNamePrefix}
-                onChange={(e) => setProvForm({ ...provForm, firstNamePrefix: e.target.value })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="sobrenome" className="mb-1 block text-xs font-semibold text-copy">
-                Sobrenome
-              </label>
-              <input
-                id="sobrenome"
-                value={provForm.lastNamePrefix}
-                onChange={(e) => setProvForm({ ...provForm, lastNamePrefix: e.target.value })}
-                className="w-full border border-rule px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          {toast?.type === 'err' && (
-            <p role="alert" className="text-sm text-danger">
-              {toast.text}
-            </p>
-          )}
-          <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setProvisionOpen(false)} className="btn secondary">
-              Cancelar
-            </button>
-            <button type="submit" disabled={submitting} className="btn">
-              {submitting ? 'Provisionando…' : 'Provisionar caixas'}
             </button>
           </div>
         </form>

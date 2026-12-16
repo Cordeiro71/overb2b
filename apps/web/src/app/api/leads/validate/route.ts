@@ -1,8 +1,9 @@
 import { enrollImports } from '@/lib/enroll-imports';
 import { z } from 'zod';
-import { lookupMxProvider, query, verifyEmailAddress } from '@overb2b/core';
+import { lookupMxProvider, platformKeys, query, verifyEmailAddress } from '@overb2b/core';
 import { handleApiError, requireAdmin } from '@/lib/auth';
 import { getOrgSettings } from '@/lib/org-settings';
+import { reserveValidations, returnValidations } from '@/lib/plan';
 
 const validateSchema = z.object({
   clientId: z.string().optional(),
@@ -13,7 +14,9 @@ export async function POST(req: Request) {
   try {
     const session = await requireAdmin();
     const body = validateSchema.parse(await req.json().catch(() => ({})));
-    const settings = await getOrgSettings(session.organizationId);
+    const own = await getOrgSettings(session.organizationId);
+    const ownKey = Boolean(own.millionVerifierApiKey || own.reoonApiKey);
+    const keys = ownKey ? own : await platformKeys();
 
     const params: unknown[] = [session.organizationId, body.limit];
     let clientClause = '';
@@ -33,44 +36,61 @@ export async function POST(req: Request) {
       params,
     );
 
+    if (!res.rows.length)
+      return Response.json({ validated: 0, validCount: 0, invalidCount: 0, verified: 0 });
+    if (!keys.millionVerifierApiKey && !keys.reoonApiKey)
+      return Response.json(
+        { error: 'A validação está indisponível no momento. Fale com o suporte.' },
+        { status: 409 },
+      );
+    // An organization with its own key pays for its own checks.
+    const metered = !ownKey;
+    if (metered) res.rows.length = await reserveValidations(session.organizationId, res.rows.length);
+
     let validated = 0;
+    let verified = 0;
     const validIds: string[] = [];
-    const providers = new Set<string>();
     let invalidCount = 0;
 
-    for (const lead of res.rows) {
-      const [verif, mx] = await Promise.all([
-        verifyEmailAddress(lead.email, {
-          millionVerifierApiKey: settings.millionVerifierApiKey,
-          reoonApiKey: settings.reoonApiKey,
-        }),
-        lookupMxProvider(lead.email),
-      ]);
-
-      await query(
-        `update leads
-         set validation_status = $2,
-             validation_provider = $3,
-             validated_at = now(),
-             mx_host = $4,
-             mx_provider = $5,
-             updated_at = now()
-         where id = $1`,
-        [lead.id, verif.status, verif.provider, mx.mxHost, mx.provider],
-      );
-
-      validated += 1;
-      providers.add(verif.provider);
-      if (verif.status === 'valid') validIds.push(lead.id);
-      if (verif.status === 'invalid') invalidCount += 1;
+    const pending = [...res.rows];
+    const work = async () => {
+      for (let lead = pending.shift(); lead; lead = pending.shift()) {
+        const [verif, mx] = await Promise.all([
+          verifyEmailAddress(lead.email, {
+            millionVerifierApiKey: keys.millionVerifierApiKey,
+            reoonApiKey: keys.reoonApiKey,
+          }),
+          lookupMxProvider(lead.email),
+        ]);
+        await query(
+          `update leads
+           set validation_status = $2,
+               validation_provider = $3,
+               validated_at = now(),
+               mx_host = $4,
+               mx_provider = $5,
+               updated_at = now()
+           where id = $1`,
+          [lead.id, verif.status, verif.provider, mx.mxHost, mx.provider],
+        );
+        validated += 1;
+        if (verif.provider !== 'native_dns') verified += 1;
+        if (verif.status === 'valid') validIds.push(lead.id);
+        if (verif.status === 'invalid') invalidCount += 1;
+      }
+    };
+    try {
+      // Each answer takes seconds. Six at a time keep 50 addresses within one request.
+      await Promise.all(Array.from({ length: 6 }, work));
+    } finally {
+      if (metered) await returnValidations(session.organizationId, res.rows.length - verified);
     }
-
     await enrollImports(session.organizationId, validIds);
     return Response.json({
       validated,
       validCount: validIds.length,
       invalidCount,
-      providerUsed: [...providers].join(', '),
+      verified,
     });
   } catch (err) {
     return handleApiError(err);

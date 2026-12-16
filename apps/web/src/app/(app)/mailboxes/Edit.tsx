@@ -24,19 +24,22 @@ export type EditableMailbox = {
   status: string;
   warmup_mode: string;
   warmup_daily_target: number;
+  managed?: boolean;
 };
 
 export function EditMailbox({
   mailbox: m,
+  managedWarmup,
   close,
   saved,
 }: {
   mailbox: EditableMailbox;
+  managedWarmup: boolean;
   close: () => void;
   saved: (message: string, ok: boolean) => void;
 }) {
   const { clients } = useClientScope();
-  const { data, error: failed } = useData<{ connection: Connection }>('/api/mailboxes/' + m.id);
+  const { data, error: failed } = useData<{ connection: Connection | null }>('/api/mailboxes/' + m.id);
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
   const stopped = m.status === 'disabled';
@@ -51,18 +54,19 @@ export function EditMailbox({
       smtpSecure: Number(text('smtpPort')) === 465,
       imapHost: text('imapHost'),
       imapPort: Number(text('imapPort')),
-      imapSecure: Number(text('imapPort')) === 993 || Boolean(data?.connection.imapSecure),
+      imapSecure: Number(text('imapPort')) === 993 || Boolean(data?.connection?.imapSecure),
       username: text('username'),
       password: String(f.get('password') || ''),
     };
     const was = data?.connection;
     // Testing the connection takes a few seconds. Only do it when the access really changed.
     const changed =
-      Boolean(next.password) ||
-      !was ||
-      (['smtpHost', 'smtpPort', 'imapHost', 'imapPort', 'username'] as const).some(
-        (k) => was[k] !== next[k],
-      );
+      !m.managed &&
+      (Boolean(next.password) ||
+        !was ||
+        (['smtpHost', 'smtpPort', 'imapHost', 'imapPort', 'username'] as const).some(
+          (k) => was[k] !== next[k],
+        ));
     const running = f.get('running') === 'on';
     wait(true);
     fail('');
@@ -73,10 +77,12 @@ export function EditMailbox({
         {
           displayName: text('displayName'),
           clientId: text('clientId') || null,
-          dailyLimit: Number(text('dailyLimit')),
-          warmupMode: text('warmupMode'),
-          warmupEnabled: text('warmupMode') !== 'off',
-          warmupDailyTarget: Number(text('warmupDailyTarget')),
+          ...(!m.managed && {
+            dailyLimit: Number(text('dailyLimit')),
+            warmupMode: text('warmupMode'),
+            warmupEnabled: text('warmupMode') !== 'off',
+            warmupDailyTarget: Number(text('warmupDailyTarget')),
+          }),
           status: running === stopped ? (running ? 'ready' : 'disabled') : undefined,
           credentials: changed ? next : undefined,
         },
@@ -115,101 +121,113 @@ export function EditMailbox({
                   ))}
               </select>
             </label>
-            <label>
-              Limite diário de prospecção
-              <input
-                name="dailyLimit"
-                type="number"
-                min={1}
-                max={200}
-                required
-                className={field}
-                defaultValue={m.daily_limit}
-              />
-            </label>
-            <label>
-              Nova senha ou senha de app
-              <input
-                name="password"
-                type="password"
-                autoComplete="new-password"
-                className={field}
-                placeholder="Deixe em branco para manter"
-              />
-            </label>
-            <label>
-              Aquecimento
-              <select name="warmupMode" className={field} defaultValue={m.warmup_mode}>
-                <option value="native">Pool nativo</option>
-                <option value="external">Externo · Instantly</option>
-                <option value="off">Desativado</option>
-              </select>
-            </label>
-            <label>
-              Meta diária de aquecimento
-              <input
-                name="warmupDailyTarget"
-                type="number"
-                min={0}
-                max={60}
-                required
-                className={field}
-                defaultValue={m.warmup_daily_target}
-              />
-            </label>
+            {data.connection && (
+              <>
+                <label>
+                  Limite diário de prospecção
+                  <input
+                    name="dailyLimit"
+                    type="number"
+                    min={1}
+                    max={200}
+                    required
+                    className={field}
+                    defaultValue={m.daily_limit}
+                  />
+                </label>
+                <label>
+                  Nova senha ou senha de app
+                  <input
+                    name="password"
+                    type="password"
+                    autoComplete="new-password"
+                    className={field}
+                    placeholder="Deixe em branco para manter"
+                  />
+                </label>
+                <label>
+                  Aquecimento
+                  <select name="warmupMode" className={field} defaultValue={m.warmup_mode}>
+                    <option value="native">Só entre as suas caixas</option>
+                    {(managedWarmup || m.warmup_mode === 'external') && (
+                      <option value="external">Automático</option>
+                    )}
+                    <option value="off">Desativado</option>
+                  </select>
+                </label>
+                <label>
+                  Meta diária de aquecimento
+                  <input
+                    name="warmupDailyTarget"
+                    type="number"
+                    min={0}
+                    max={60}
+                    required
+                    className={field}
+                    defaultValue={m.warmup_daily_target}
+                  />
+                </label>
+              </>
+            )}
           </div>
-          <details>
-            <summary className="cursor-pointer">Servidores · {data.connection.smtpHost}</summary>
-            <div className="mt-3 grid gap-4 sm:grid-cols-[1fr_7rem]">
-              <label>
-                SMTP
-                <input
-                  name="smtpHost"
-                  required
-                  className={field}
-                  defaultValue={data.connection.smtpHost}
-                />
-              </label>
-              <label>
-                Porta
-                <input
-                  name="smtpPort"
-                  type="number"
-                  required
-                  className={field}
-                  defaultValue={data.connection.smtpPort}
-                />
-              </label>
-              <label>
-                IMAP
-                <input
-                  name="imapHost"
-                  required
-                  className={field}
-                  defaultValue={data.connection.imapHost}
-                />
-              </label>
-              <label>
-                Porta
-                <input
-                  name="imapPort"
-                  type="number"
-                  required
-                  className={field}
-                  defaultValue={data.connection.imapPort}
-                />
-              </label>
-              <label className="sm:col-span-2">
-                Usuário
-                <input
-                  name="username"
-                  required
-                  className={field}
-                  defaultValue={data.connection.username}
-                />
-              </label>
-            </div>
-          </details>
+          {data.connection ? (
+            <details>
+              <summary className="cursor-pointer">Servidores · {data.connection.smtpHost}</summary>
+              <div className="mt-3 grid gap-4 sm:grid-cols-[1fr_7rem]">
+                <label>
+                  SMTP
+                  <input
+                    name="smtpHost"
+                    required
+                    className={field}
+                    defaultValue={data.connection.smtpHost}
+                  />
+                </label>
+                <label>
+                  Porta
+                  <input
+                    name="smtpPort"
+                    type="number"
+                    required
+                    className={field}
+                    defaultValue={data.connection.smtpPort}
+                  />
+                </label>
+                <label>
+                  IMAP
+                  <input
+                    name="imapHost"
+                    required
+                    className={field}
+                    defaultValue={data.connection.imapHost}
+                  />
+                </label>
+                <label>
+                  Porta
+                  <input
+                    name="imapPort"
+                    type="number"
+                    required
+                    className={field}
+                    defaultValue={data.connection.imapPort}
+                  />
+                </label>
+                <label className="sm:col-span-2">
+                  Usuário
+                  <input
+                    name="username"
+                    required
+                    className={field}
+                    defaultValue={data.connection.username}
+                  />
+                </label>
+              </div>
+            </details>
+          ) : (
+            <p className="text-copy">
+              Caixa gerenciada pela OverRoi. O suporte cuida do acesso, do limite e do aquecimento.
+            </p>
+          )}
           <label className="flex items-start gap-2">
             <input type="checkbox" name="running" className="mt-1" defaultChecked={!stopped} />
             <span>

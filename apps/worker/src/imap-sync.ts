@@ -4,6 +4,7 @@ import {
   analyzeInboundEmail,
   assertSafeWebhookUrl,
   decryptJson,
+  isWarmupMessage,
   normalizeMessageId,
   query,
   type MailboxCredentials,
@@ -25,6 +26,7 @@ interface MailboxRow {
   credentials_enc: string;
   last_imap_uid: string;
   imap_uid_validity: string | null;
+  warmup_filter: string | null;
   settings_enc: string | null;
 }
 
@@ -214,6 +216,9 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
           return false;
         }
 
+        // The external warmup signs its messages with the code of this mailbox and archives them by itself.
+        if (isWarmupMessage(bodyText, mb.warmup_filter)) return false;
+
         // Analyze bounce / OOO
         const bounceCheck = analyzeInboundEmail({
           fromEmail,
@@ -275,7 +280,7 @@ export async function syncAllActiveMailboxesImap(): Promise<number> {
   const res = await query<MailboxRow>(
     `select
        m.id, m.organization_id, m.client_id, m.email, m.credentials_enc, m.last_imap_uid,
-       m.imap_uid_validity, o.settings_enc
+       m.imap_uid_validity, m.warmup_filter, o.settings_enc
      from mailboxes m
      join organizations o on o.id = m.organization_id
      where m.status in ('warming', 'ready', 'active', 'paused_bounce') and m.archived_at is null
