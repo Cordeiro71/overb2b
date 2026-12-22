@@ -5,7 +5,8 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
   try {
     const session = await requireSession();
     const { threadId } = await context.params;
-    const body = (await req.json().catch(() => ({}))) as { instruction?: string };
+    const input = (await req.json().catch(() => null)) as { instruction?: unknown } | null;
+    const instruction = typeof input?.instruction === 'string' ? input.instruction.trim().slice(0, 400) : '';
 
     const tRes = await query<{
       id: string;
@@ -42,7 +43,7 @@ export async function POST(req: Request, context: { params: Promise<{ threadId: 
       })),
       leadName: thread.contact_name,
       company: thread.lead_company,
-      instruction: [b.instruction, body.instruction].filter(Boolean).join('\n'),
+      instruction: [b.instruction, instruction].filter(Boolean).join('\n'),
       context: aiContext,
     });
 

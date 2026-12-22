@@ -1,10 +1,10 @@
 import { query } from '@overb2b/core';
-import { getSession, ensureDbReady } from '@/lib/auth';
+import { getVerifiedSession, ensureDbReady } from '@/lib/auth';
 
 export async function GET() {
   try {
     await ensureDbReady();
-    const session = await getSession();
+    const session = await getVerifiedSession();
     if (!session) {
       return Response.json({ user: null }, { status: 401 });
     }

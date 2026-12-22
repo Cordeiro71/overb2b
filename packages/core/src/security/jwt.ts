@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { appSecret } from './secret.js';
 
 export interface SessionPayload {
   userId: string;
@@ -9,10 +10,6 @@ export interface SessionPayload {
   overroiSub?: string | null;
   sessionVersion?: number;
   exp: number;
-}
-
-function getSecret(): string {
-  return process.env.APP_SECRET || 'overb2b-dev-jwt-secret-change-in-production';
 }
 
 function base64UrlEncode(input: string | Buffer): string {
@@ -38,7 +35,7 @@ export function signSessionToken(
     exp: Math.floor(Date.now() / 1000) + ttlSeconds,
   };
   const body = base64UrlEncode(JSON.stringify(fullPayload));
-  const signature = createHmac('sha256', getSecret())
+  const signature = createHmac('sha256', appSecret())
     .update(`${header}.${body}`)
     .digest();
   return `${header}.${body}.${base64UrlEncode(signature)}`;
@@ -50,7 +47,7 @@ export function verifySessionToken(token: string): SessionPayload | null {
     if (parts.length !== 3) return null;
     const [header, body, sig] = parts;
     const expectedSig = base64UrlEncode(
-      createHmac('sha256', getSecret()).update(`${header}.${body}`).digest(),
+      createHmac('sha256', appSecret()).update(`${header}.${body}`).digest(),
     );
     const sigBuf = Buffer.from(sig);
     const expectedBuf = Buffer.from(expectedSig);

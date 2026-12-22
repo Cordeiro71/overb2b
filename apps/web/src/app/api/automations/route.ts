@@ -45,7 +45,7 @@ export async function GET(req: Request) {
          (select count(*)::int from automation_mailboxes am where am.automation_id = a.id) as mailbox_count
        from automations a
        join clients c on c.id = a.client_id
-       where a.organization_id = $1 ${clientClause}
+       where a.organization_id = $1 and a.status <> 'archived' ${clientClause}
        order by a.updated_at desc`,
       params,
     );
@@ -100,7 +100,7 @@ export async function POST(req: Request) {
          select $1, id from mailboxes
          where organization_id = $2
            and (client_id = $3 or client_id is null)
-           and status in ('ready', 'active')
+           and status in ('ready', 'active') and archived_at is null
          on conflict do nothing`,
         [automationId, session.organizationId, body.clientId],
       );

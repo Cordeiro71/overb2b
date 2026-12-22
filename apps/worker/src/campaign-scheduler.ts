@@ -1,12 +1,11 @@
 import { hostname } from 'node:os';
 import { reserveDispatch } from './dispatch.js';
-import { releaseAbandoned, settleFailure } from './delivery.js';
+import { mailboxCredentials, releaseAbandoned, settleFailure } from './delivery.js';
 import {
   buildReplyHeaders,
   buildReplySubject,
   computeJitterMs,
   computeNextFollowUpDate,
-  decryptJson,
   getPool,
   isInsideSendWindow,
   mapMxProviderToGroup,
@@ -14,10 +13,10 @@ import {
   refreshBounceRate,
   renderColdEmail,
   withTransaction,
-  type MailboxCredentials,
   type MxProvider,
 } from '@overb2b/core';
 import { sendPlainTextEmail } from './smtp-sender.js';
+import { stopping } from './stop.js';
 
 // Every container runs as PID 1. The host name tells replicas apart.
 const WORKER_ID = `overb2b-worker-${hostname()}-${process.pid}`;
@@ -111,8 +110,8 @@ async function selectMailboxForLead(
       `select id, email, display_name, mx_group, credentials_enc, daily_limit, sent_today, last_sent_at
        from mailboxes
        where id = $1 and organization_id=$2 and (client_id=$3 or client_id is null)
-         and status in ('ready', 'active')
-         and sent_today < daily_limit`,
+         and status in ('ready', 'active') and archived_at is null
+         and sent_today < daily_limit and (send_retry_at is null or send_retry_at<=now())`,
       [item.assigned_mailbox_id, item.organization_id, item.client_id],
     );
     const mb = res.rows[0];
@@ -129,8 +128,8 @@ async function selectMailboxForLead(
      from mailboxes m
      join campaign_mailboxes cm on cm.mailbox_id = m.id
      where cm.campaign_id = $1 and m.organization_id=$4 and (m.client_id=$5 or m.client_id is null)
-       and m.status in ('ready', 'active')
-       and m.sent_today < m.daily_limit
+       and m.status in ('ready', 'active') and m.archived_at is null
+       and m.sent_today < m.daily_limit and (m.send_retry_at is null or m.send_retry_at<=now())
      order by
        case when $2::boolean and m.mx_group = $3 then 0 else 1 end asc,
        m.sent_today asc,
@@ -151,6 +150,16 @@ async function selectMailboxForLead(
   return null;
 }
 
+/** Mail programs split a conversation when the subject changes, so a follow-up keeps the first one. */
+export async function threadSubject(organizationId: string, mailboxId: string, root: string | null) {
+  if (!root) return null;
+  const { rows } = await query<{ subject: string }>(
+    'select subject from threads where organization_id=$1 and mailbox_id=$2 and root_message_id=$3 limit 1',
+    [organizationId, mailboxId, root],
+  );
+  return rows[0]?.subject || null;
+}
+
 /**
  * Claims up to `batchSize` due campaign_leads atomically using PostgreSQL `FOR UPDATE SKIP LOCKED`
  * so multiple worker replicas in Dokploy never double-send the same email.
@@ -167,18 +176,42 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
 
   const claimed = await withTransaction(async (client) => {
     const res = await client.query<DueCampaignLead>(
-      `with candidates as (
+      // One contact of each campaign, then the second of each. A long queue never holds the other customers.
+      `with due as (
+         select x.id, x.next_send_at, x.rank
+         from campaigns c
+         join organizations o on o.id = c.organization_id
+         cross join lateral (
+           select cl.id, cl.next_send_at, row_number() over (order by cl.next_send_at, cl.id) as rank
+           from campaign_leads cl
+           join outreach_eligible l on l.id = cl.lead_id and l.client_id=c.client_id and l.organization_id=c.organization_id
+           where cl.campaign_id = c.id
+             and cl.status in ('queued', 'in_progress')
+             and cl.next_send_at <= now()
+             and cl.locked_at is null
+             and (cl.assigned_mailbox_id is null or exists (
+               select 1 from mailboxes m where m.id = cl.assigned_mailbox_id and m.archived_at is null
+                 and m.status in ('ready', 'active') and m.sent_today < m.daily_limit
+                 and (m.send_retry_at is null or m.send_retry_at <= now())
+                 and (m.last_sent_at is null or m.last_sent_at <= now() - c.min_delay_minutes * interval '1 minute')
+             ))
+           order by cl.next_send_at, cl.id
+           limit $1
+         ) x
+         where c.status = 'active'
+           and coalesce(o.overroi_account_status, 'active') <> 'blocked' and o.plan_active
+           and exists (
+             select 1 from mailboxes m where m.organization_id = c.organization_id and m.archived_at is null
+               and m.status in ('ready', 'active') and m.sent_today < m.daily_limit
+               and (m.send_retry_at is null or m.send_retry_at <= now())
+               and (m.last_sent_at is null or m.last_sent_at <= now() - c.min_delay_minutes * interval '1 minute')
+           )
+       ), candidates as (
          select cl.id
          from campaign_leads cl
-         join campaigns c on c.id = cl.campaign_id
-         join organizations o on o.id = c.organization_id
-         join outreach_eligible l on l.id = cl.lead_id and l.client_id=c.client_id and l.organization_id=c.organization_id
-         where cl.status in ('queued', 'in_progress')
-           and cl.next_send_at <= now()
-           and cl.locked_at is null
-           and c.status = 'active'
-           and coalesce(o.overroi_account_status, 'active') <> 'blocked' and o.plan_active
-         order by cl.next_send_at asc
+         join due on due.id = cl.id
+         where cl.locked_at is null and cl.status in ('queued', 'in_progress')
+         order by due.rank, due.next_send_at
          limit $1
          for update of cl skip locked
        )
@@ -222,7 +255,14 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
 
   let sentCount = 0;
 
-  for (const item of claimed) {
+  for (const [index, item] of claimed.entries()) {
+    if (stopping.now) {
+      await query('update campaign_leads set locked_at=null,locked_by=null where id=any($1::bigint[]) and locked_by=$2', [
+        claimed.slice(index).map((c) => c.campaign_lead_id),
+        WORKER_ID,
+      ]);
+      break;
+    }
     let reserved: { key: string; mailboxId: string } | undefined;
     try {
       const scheduleConfig = {
@@ -282,7 +322,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         continue;
       }
 
-      const credentials = decryptJson<MailboxCredentials>(mailbox.credentials_enc);
+      const credentials = await mailboxCredentials(mailbox);
 
       const vars: Record<string, string | null | undefined> = {
         ...(item.custom_vars || {}),
@@ -294,6 +334,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         empresa: item.company,
         role: item.role_title,
         cargo: item.role_title,
+        role_title: item.role_title,
         website: item.website,
         sender_name: mailbox.display_name,
       };
@@ -319,7 +360,9 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         : {};
 
       const finalSubject = shouldThread
-        ? buildReplySubject(rendered.subject)
+        ? buildReplySubject(
+            (await threadSubject(item.organization_id, mailbox.id, item.thread_root_message_id)) || rendered.subject,
+          )
         : rendered.subject;
 
       const reservation = await reserveDispatch({
@@ -328,6 +371,26 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         email: item.lead_email, mailboxId: mailbox.id,
       });
       if (!reservation) {
+        // This step already went out, but the contact was paused before it advanced. Move on, never repeat it.
+        const repeated = await query(
+          'select 1 from outreach_dispatches where action_key=$1 and sent_at is not null',
+          [['campaign', item.campaign_lead_id, item.current_step].join(':')],
+        );
+        if (repeated.rowCount) {
+          await query(
+            `update campaign_leads set locked_at=null,locked_by=null,last_error=null,updated_at=now(),
+               current_step=coalesce($3,current_step),next_send_at=$4,
+               status=case when $3::int is null then 'completed' else 'in_progress' end
+             where id=$1 and locked_by=$2 and status in ('queued','in_progress')`,
+            [
+              item.campaign_lead_id,
+              WORKER_ID,
+              nextStep?.step_order ?? null,
+              computeNextFollowUpDate(now, nextStep?.delay_days ?? 0, scheduleConfig),
+            ],
+          );
+          continue;
+        }
         await query(
           `update campaign_leads set locked_at=null,locked_by=null,next_send_at=now()+interval '15 minutes',
              last_error='Envio retido. Confira a elegibilidade e as reservas de envio.'
@@ -369,9 +432,11 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
           `update mailboxes
            set sent_today = sent_today + 1,
                sent_total = sent_total + 1,
-               status = 'active',
+               -- The person may have paused or removed it while the message was leaving.
+               status = case when status = 'ready' then 'active' else status end,
                last_sent_at = now(),
-               last_error = null,
+               send_retry_at = null,
+               last_error = case when last_error like 'IMAP:%' then last_error end,
                updated_at = now()
            where id = $1`,
           [mailbox.id],
@@ -443,7 +508,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
             `update campaign_leads
              set assigned_mailbox_id = $2,
                  current_step = $3,
-                 status = 'in_progress',
+                 status = case when status in ('queued','in_progress') then 'in_progress' else status end,
                  next_send_at = $4,
                  last_sent_at = now(),
                  thread_root_message_id = $5,
@@ -454,7 +519,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
                  send_failures = 0,
                  last_error = null,
                  updated_at = now()
-             where id = $1 and status in ('queued','in_progress')`,
+             where id = $1`,
             [
               item.campaign_lead_id,
               mailbox.id,
@@ -469,7 +534,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
           await tx.query(
             `update campaign_leads
              set assigned_mailbox_id = $2,
-                 status = 'completed',
+                 status = case when status in ('queued','in_progress') then 'completed' else status end,
                  last_sent_at = now(),
                  thread_root_message_id = $3,
                  last_message_id = $4,
@@ -479,7 +544,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
                  send_failures = 0,
                  last_error = null,
                  updated_at = now()
-             where id = $1 and status in ('queued','in_progress')`,
+             where id = $1`,
             [
               item.campaign_lead_id,
               mailbox.id,
@@ -512,7 +577,7 @@ export async function processDueCampaignSends(batchSize = 15): Promise<number> {
         organizationId: item.organization_id,
         clientId: item.client_id,
         email: item.lead_email,
-      });
+      }).catch((e) => console.error('[Scheduler] Falha não registrada:', e instanceof Error ? e.message : e));
     }
   }
 

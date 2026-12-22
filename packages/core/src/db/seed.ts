@@ -5,6 +5,9 @@ import { encryptJson } from '../security/crypto.js';
 import { buildPresetDefinition } from '../automations/presets.js';
 
 export async function seedDemoData(): Promise<void> {
+  // The demo owner has a public password.
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true')
+    throw new Error('Os dados de demonstração não podem ser criados em produção.');
   await runMigrations();
 
   const existingOrg = await query<{ id: string }>(

@@ -1,7 +1,7 @@
 import {
+  blockAddress,
   companyDomain,
   registerBounce,
-  extractDomainFromEmail,
   heuristicTriage,
   withTransaction,
   triageInboundEmail,
@@ -20,42 +20,10 @@ interface Inbound {
   bodyText: string;
   messageId: string | null;
   inReplyTo: string | null;
+  /** The whole chain. Some programs only answer with an older message of the conversation. */
+  references?: string[];
   sentAt: Date;
   analysis: BounceAnalysis;
-}
-
-export async function blockAddress(
-  tx: PoolClient,
-  org: string,
-  client: string,
-  email: string,
-  bounce: boolean,
-) {
-  const status = bounce ? 'bounced' : 'unsubscribed';
-  await tx.query(
-    `insert into suppression_list (organization_id,client_id,email,domain,reason)
-     values ($1,$2,$3,$4,$5) on conflict do nothing`,
-    [org, client, email, extractDomainFromEmail(email), bounce ? 'hard_bounce' : 'unsubscribe'],
-  );
-  await tx.query(
-    `update leads set status=$4, updated_at=now(),
-       validation_status=case when $4='bounced' then 'invalid' else validation_status end
-     where organization_id=$1 and client_id=$2 and lower(email)=$3 and status <> 'unsubscribed'`,
-    [org, client, email, status],
-  );
-  await tx.query(
-    `update campaign_leads cl set status=$4, locked_at=null, locked_by=null, updated_at=now()
-     from leads l where cl.lead_id=l.id and l.organization_id=$1 and l.client_id=$2
-       and lower(l.email)=$3 and cl.status in ('queued','in_progress','paused','replied')`,
-    [org, client, email, status],
-  );
-  await tx.query(
-    `update automation_runs r set status='exited', outcome=$4, exit_reason=$4, finished_at=now(),
-       locked_at=null, locked_by=null, waiting_for_reply=false, updated_at=now()
-     from leads l where r.lead_id=l.id and l.organization_id=$1 and l.client_id=$2
-       and lower(l.email)=$3 and r.status in ('active','waiting')`,
-    [org, client, email, status],
-  );
 }
 
 async function pauseProspecting(
@@ -147,15 +115,21 @@ export async function receiveInbound(event: Inbound) {
     )
       return null;
 
+    const chain = [inReplyTo, ...(event.references ?? [])].filter(Boolean);
     const threads = await tx.query(
       `select id,client_id,lead_id,lower(contact_email) as email,
-          coalesce($3=last_message_id or $3=root_message_id or $3=any(references_chain),false) as exact
+          coalesce(last_message_id=any($3) or root_message_id=any($3) or references_chain&&$3,false) as exact
        from threads where organization_id=$1 and mailbox_id=$2
-         and (lower(contact_email)=$4 or $3=last_message_id or $3=root_message_id or $3=any(references_chain))
-       order by exact desc,last_message_at desc limit 2`,
-      [org, mailboxId, inReplyTo, email ?? null],
+         and (lower(contact_email)=$4 or last_message_id=any($3) or root_message_id=any($3) or references_chain&&$3)
+       order by exact desc,coalesce($5=last_message_id or $5=any(references_chain),false) desc,last_message_at desc limit 20`,
+      [org, mailboxId, chain, email ?? null, inReplyTo],
     );
-    const [thread, other] = threads.rows;
+    const thread = threads.rows[0];
+    // The same person in two conversations of one client is no doubt: the newest one goes on.
+    const doubtful = threads.rows.some(
+      (t) =>
+        t.exact === thread.exact && (t.client_id !== thread.client_id || t.email !== thread.email),
+    );
     // Some delivery reports only reference the original message.
     if (analysis.isBounce && !email && thread?.exact) email = thread.email as string;
     // The reference proves that a colleague or an alias is answering our message.
@@ -163,9 +137,12 @@ export async function receiveInbound(event: Inbound) {
     // A shared mailbox needs a unique history. Two equally good matches are never guessed.
     if (
       !email ||
-      (other && other.exact === thread.exact) ||
+      doubtful ||
       (colleague && analysis.isBounce) ||
-      (thread && (!thread.client_id || (box.client_id && thread.client_id !== box.client_id)))
+      // A mailbox may change clients. The reference still proves who the conversation belongs to.
+      (thread &&
+        (!thread.client_id ||
+          (!thread.exact && box.client_id && thread.client_id !== box.client_id)))
     ) {
       await mark('review');
       return null;
@@ -219,6 +196,8 @@ export async function receiveInbound(event: Inbound) {
       return null;
     }
     await mark('applied');
+    // The provider is still trying. A final failure arrives in its own report.
+    if (analysis.reason === 'delayed') return null;
     if (analysis.isBounce) {
       await registerBounce(tx, { organizationId: org, clientId, mailboxId });
       if (analysis.isHardBounce) await blockAddress(tx, org, clientId, email, true);

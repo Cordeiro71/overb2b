@@ -63,6 +63,13 @@ export async function POST(req: Request) {
           .rowCount
       )
         throw new HttpError('Cliente inválido.', 404);
+      // An address whose paid period ended can be bought again. The old order would hold its name.
+      await tx.query(
+        `update mailbox_orders o set status='cancelled',updated_at=now() from mailboxes m
+         where m.id=o.mailbox_id and o.domain_id=$1 and o.status='done'
+           and m.archived_at is not null and coalesce(m.paid_until,'-infinity')<now()`,
+        [domainId],
+      );
       const limit = plan.limits.mailboxes;
       const used = await mailboxSlots(org, (sql, params) => tx.query(sql, params) as never);
       if (limit !== null && used + boxes.length > limit)

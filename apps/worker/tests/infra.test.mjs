@@ -48,6 +48,8 @@ globalThis.fetch = async (input, init = {}) => {
           body.uids ? body.uids.includes(d.uid) : d.name === body.keywords,
         ),
       });
+    if (path === '/mailboxes/list' && kit.searchRefused)
+      return json({ error: true, message: 'Forbidden' }, 403);
     if (path === '/mailboxes/list')
       return json({
         mailboxes: Object.values(kit.boxes).filter((b) =>
@@ -307,6 +309,12 @@ test('mailboxes bought in the app', { skip: !process.env.TEST_DATABASE_URL }, as
     await infraTick();
     assert.equal(kit.buys, 2);
     assert.equal((await read(bia)).status, 'queued');
+    // A refused search says nothing about the purchase.
+    kit.searchRefused = true;
+    await now();
+    await infraTick();
+    kit.searchRefused = false;
+    assert.ok((await read(bia)).attempted_at, 'the purchase is still remembered');
     await now();
     await infraTick();
     assert.equal(kit.buys, 2, 'found instead of bought again');

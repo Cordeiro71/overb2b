@@ -1,4 +1,4 @@
-import { query, triageInboundEmail } from '@overb2b/core';
+import { blockAddress, query, triageInboundEmail, withTransaction } from '@overb2b/core';
 import { handleApiError, requireSession, resolveAiCallContext } from '@/lib/auth';
 
 export async function POST(_req: Request, context: { params: Promise<{ threadId: string }> }) {
@@ -24,26 +24,49 @@ export async function POST(_req: Request, context: { params: Promise<{ threadId:
       return Response.json({ error: 'Conversa não encontrada.' }, { status: 404 });
     }
 
-    const lastInbound = await query<{ body_text: string }>(
-      `select body_text from conversation_messages where thread_id = $1 and direction = 'inbound' order by sent_at desc limit 1`,
+    const lastInbound = await query<{ id: string; body_text: string; from_email: string }>(
+      `select id, body_text, lower(from_email) as from_email from conversation_messages where thread_id = $1 and direction = 'inbound' order by sent_at desc, id desc limit 1`,
       [threadId],
     );
+    const inbound = lastInbound.rows[0];
+    // Our own text says nothing about what the contact wants.
+    if (!inbound)
+      return Response.json({ error: 'Ainda não há resposta do contato para classificar.' }, { status: 409 });
 
     const aiContext = await resolveAiCallContext(session, thread.client_id);
     const triage = await triageInboundEmail({
-      fromEmail: thread.contact_email,
+      fromEmail: inbound.from_email,
       subject: thread.subject,
-      bodyText: lastInbound.rows[0]?.body_text || thread.subject,
+      bodyText: inbound.body_text || '',
       clientName: thread.client_name || undefined,
       context: aiContext,
     });
 
-    await query(
-      `update threads
-       set ai_category = $2, ai_confidence = $3, ai_summary = $4, ai_suggested_reply = $5, updated_at = now()
-       where id = $1`,
-      [threadId, triage.category, triage.confidence, triage.summary, triage.suggestedReply],
-    );
+    const saved = await withTransaction(async (tx) => {
+      const updated = await tx.query(
+        `update threads
+         set ai_category = $2, ai_confidence = $3, ai_summary = $4, ai_suggested_reply = $5, updated_at = now()
+         where id = $1 and organization_id = $6
+           and (select id from conversation_messages where thread_id=$1 and direction='inbound'
+                order by sent_at desc,id desc limit 1) = $7`,
+        [
+          threadId,
+          triage.category,
+          triage.confidence,
+          triage.summary,
+          triage.suggestedReply,
+          session.organizationId,
+          inbound.id,
+        ],
+      );
+      // The same as when the message arrived: who asks to leave is blocked.
+      if (updated.rowCount && triage.category === 'unsubscribe' && thread.client_id)
+        for (const address of new Set([thread.contact_email.toLowerCase(), inbound.from_email]))
+          await blockAddress(tx, session.organizationId, thread.client_id, address, false);
+      return Boolean(updated.rowCount);
+    });
+    if (!saved)
+      return Response.json({ error: 'A conversa mudou. Abra a mensagem mais recente.' }, { status: 409 });
 
     return Response.json({ triage: { category: triage.category, summary: triage.summary } });
   } catch (err) {

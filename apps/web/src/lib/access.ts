@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import nodemailer from 'nodemailer';
-import { query } from '@overb2b/core';
+import { BlockList, isIP } from 'node:net';
+import { isBlockedIpAddress, query, weakAppSecret } from '@overb2b/core';
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 export const newToken = () => randomBytes(32).toString('base64url');
@@ -10,10 +11,29 @@ export function appUrl(path: string) {
   return new URL(path, base).toString();
 }
 
-function clientIp(req: Request) {
+// https://www.cloudflare.com/ips/
+const cloudflare = new BlockList();
+for (const range of (
+  '173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 ' +
+  '188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 ' +
+  '2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32'
+).split(' ')) {
+  const [address, bits] = range.split('/');
+  cloudflare.addSubnet(address, Number(bits), address.includes(':') ? 'ipv6' : 'ipv4');
+}
+
+export function clientIp(req: Request) {
   // The proxy appends the address it saw. Anything before it was sent by the caller.
-  const forwarded = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim();
-  return req.headers.get('cf-connecting-ip') || forwarded || 'local';
+  const peer = req.headers.get('x-forwarded-for')?.split(',').at(-1)?.trim() || '';
+  // Anyone can send this header. It is only true when Cloudflare, or its tunnel inside our network, delivered it.
+  const visitor = req.headers.get('cf-connecting-ip')?.trim() || '';
+  const version = isIP(peer);
+  if (
+    isIP(visitor) &&
+    (!peer || (version && (isBlockedIpAddress(peer) || cloudflare.check(peer, version === 6 ? 'ipv6' : 'ipv4'))))
+  )
+    return visitor;
+  return peer || 'local';
 }
 
 /** Counts one attempt and reports whether the window is still open. */
@@ -53,8 +73,9 @@ export async function limitAccess(req: Request, action: string, account = ''): P
 }
 
 export async function clearAttempts(req: Request, action: string, account: string) {
-  await query('delete from auth_attempts where key=$1', [
-    hashToken([action, clientIp(req), account.trim().toLowerCase()].join('|')),
+  const email = account.trim().toLowerCase();
+  await query('delete from auth_attempts where key=any($1)', [
+    [hashToken([action, clientIp(req), email].join('|')), hashToken([action, '*', email].join('|'))],
   ]);
 }
 
@@ -110,8 +131,7 @@ export async function createAccountLink(userId: string, purpose: 'reset' | 'veri
 export function insecureDefaults(): string[] {
   if (process.env.NODE_ENV !== 'production') return [];
   const issues: string[] = [];
-  const secret = process.env.APP_SECRET || '';
-  if (secret.length < 24 || secret.startsWith('troque-por')) issues.push('APP_SECRET');
+  if (weakAppSecret()) issues.push('APP_SECRET');
   const key = process.env.CREDENTIALS_ENCRYPTION_KEY || '';
   if (!key || key.startsWith('0123456789abcdef0123456789abcdef'))
     issues.push('CREDENTIALS_ENCRYPTION_KEY');

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { getOverRoiWorkspaceContext, query } from '@overb2b/core';
-import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
+import { handleApiError, HttpError, requireAdmin, requireSession } from '@/lib/auth';
 
 const syncSchema = z.object({
   action: z.enum(['sync_agency_clients', 'sync_team_payer']),
@@ -30,6 +30,8 @@ export async function POST(req: Request) {
     const workspace = await getOverRoiWorkspaceContext(session.overroiSub);
 
     if (body.action === 'sync_team_payer') {
+      if (session.role !== 'owner')
+        throw new HttpError('Só o proprietário da organização pode trocar quem paga.', 403);
       if (!workspace.payerSub) {
         return Response.json(
           { error: 'Nenhum pagador encontrado no OverRoi ID para esta conta.' },
@@ -37,7 +39,7 @@ export async function POST(req: Request) {
         );
       }
       await query(
-        `update organizations set owner_overroi_sub = $2, updated_at = now() where id = $1`,
+        `update organizations set owner_overroi_sub = $2, plan_checked_at = null, updated_at = now() where id = $1`,
         [session.organizationId, workspace.payerSub],
       );
       return Response.json({ ok: true, payerSub: workspace.payerSub });

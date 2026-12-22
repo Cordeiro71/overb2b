@@ -1,13 +1,11 @@
 import { hostname } from 'node:os';
 import { reserveDispatch } from './dispatch.js';
-import { settleFailure } from './delivery.js';
+import { mailboxCredentials, settleFailure } from './delivery.js';
 import {
-  assertSafeWebhookUrl,
   buildReplyHeaders,
   buildReplySubject,
   computeJitterMs,
   computeNextFollowUpDate,
-  decryptJson,
   durationToMs,
   extractDomainFromEmail,
   getAutomationNodeById,
@@ -20,10 +18,12 @@ import {
   type AutomationDefinition,
   type AutomationNode,
   type FlowCondition,
-  type MailboxCredentials,
   type MxProvider,
 } from '@overb2b/core';
+import { threadSubject } from './campaign-scheduler.js';
 import { sendPlainTextEmail } from './smtp-sender.js';
+import { stopping } from './stop.js';
+import { postWebhook } from './webhook.js';
 
 const WORKER_ID = `overb2b-auto-${hostname()}-${process.pid}`;
 
@@ -99,16 +99,15 @@ async function selectMailboxForAutomation(
     const res = await query<CandidateMailbox>(
       `select id, email, display_name, mx_group, credentials_enc, daily_limit, sent_today, last_sent_at
        from mailboxes
-       where id = $1 and organization_id=$2 and (client_id=$3 or client_id is null) and status in ('ready', 'active') and sent_today < daily_limit`,
+       where id = $1 and organization_id=$2 and (client_id=$3 or client_id is null) and status in ('ready', 'active')
+         and archived_at is null and sent_today < daily_limit and (send_retry_at is null or send_retry_at<=now())`,
       [run.assigned_mailbox_id, run.organization_id, run.client_id],
     );
     const mb = res.rows[0];
-    if (mb) {
-      if (mb.last_sent_at && now.getTime() - new Date(mb.last_sent_at).getTime() < run.min_delay_minutes * 60_000) {
-        return null;
-      }
-      return mb;
-    }
+    // A follow-up only leaves from the address that started the conversation. It waits for that mailbox.
+    if (!mb || (mb.last_sent_at && now.getTime() - new Date(mb.last_sent_at).getTime() < run.min_delay_minutes * 60_000))
+      return null;
+    return mb;
   }
 
   // Prefer mailboxes explicitly bound to this automation; fall back to client's ready mailboxes if none bound
@@ -117,8 +116,8 @@ async function selectMailboxForAutomation(
      from mailboxes m
      join automation_mailboxes am on am.mailbox_id = m.id
      where am.automation_id = $1 and m.organization_id=$5 and (m.client_id=$6 or m.client_id is null)
-       and m.status in ('ready', 'active')
-       and m.sent_today < m.daily_limit
+       and m.status in ('ready', 'active') and m.archived_at is null
+       and m.sent_today < m.daily_limit and (m.send_retry_at is null or m.send_retry_at<=now())
      order by
        case when ($2::boolean or $4::text <> 'auto') and m.mx_group = $3 then 0 else 1 end asc,
        m.sent_today asc,
@@ -126,14 +125,18 @@ async function selectMailboxForAutomation(
     [run.automation_id, run.mx_routing_enabled, targetMxGroup, preferredMxGroup, run.organization_id, run.client_id],
   );
 
-  if (poolRes.rows.length === 0) {
+  // The mailboxes chosen for this flow may be at their limit. The others were not chosen, so they are not used.
+  const chosen = poolRes.rows.length
+    ? true
+    : Boolean((await query('select 1 from automation_mailboxes where automation_id=$1 limit 1', [run.automation_id])).rowCount);
+  if (!chosen) {
     poolRes = await query<CandidateMailbox>(
       `select m.id, m.email, m.display_name, m.mx_group, m.credentials_enc, m.daily_limit, m.sent_today, m.last_sent_at
        from mailboxes m
        where m.organization_id = $1
          and (m.client_id = $2 or m.client_id is null)
-         and m.status in ('ready', 'active')
-         and m.sent_today < m.daily_limit
+         and m.status in ('ready', 'active') and m.archived_at is null
+         and m.sent_today < m.daily_limit and (m.send_retry_at is null or m.send_retry_at<=now())
        order by
          case when ($3::boolean or $5::text <> 'auto') and m.mx_group = $4 then 0 else 1 end asc,
          m.sent_today asc,
@@ -163,8 +166,11 @@ async function evaluateCondition(
         `select count(*)::text as cnt
          from messages m
          join threads t on t.id = m.thread_id
-         where t.organization_id = $1 and t.lead_id = $2 and m.direction = 'inbound' and m.is_bounce = false`,
-        [run.organization_id, run.lead_id],
+         join automation_runs r on r.id = $3
+         where t.organization_id = $1 and t.lead_id = $2 and m.direction = 'inbound' and m.is_bounce = false
+           -- An absence notice or a conversation from before this flow is not an answer to it.
+           and t.ai_category <> 'ooo' and m.sent_at >= r.entered_at`,
+        [run.organization_id, run.lead_id, run.run_id],
       );
       return Number(res.rows[0]?.cnt || 0) > 0;
     }
@@ -178,7 +184,9 @@ async function evaluateCondition(
       return res.rows[0]?.ai_category === cond.category;
     }
     case 'mx_provider':
-      return run.mx_provider === cond.provider;
+      return cond.provider === 'other'
+        ? !['google', 'microsoft', 'zoho'].includes(run.mx_provider)
+        : run.mx_provider === cond.provider;
     case 'lead_field': {
       let raw = '';
       if (cond.field === 'role_title') raw = run.role_title || '';
@@ -195,6 +203,27 @@ async function evaluateCondition(
       return needle.length > 0 && haystack.includes(needle);
     }
   }
+}
+
+/** Whether some message still not sent to this contact can be reached from here. */
+async function hasUnsentEmail(def: AutomationDefinition, from: string, runId: string): Promise<boolean> {
+  const { rows } = await query<{ action_key: string }>(
+    'select action_key from outreach_dispatches where run_id=$1 and sent_at is not null',
+    [runId],
+  );
+  const sent = new Set(rows.map((r) => r.action_key.split(':').slice(2).join(':')));
+  const seen = new Set<string>();
+  const queue = [from];
+  while (queue.length) {
+    const id = queue.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const node = getAutomationNodeById(def, id);
+    if (!node) continue;
+    if (node.type === 'send_email' && !sent.has(id)) return true;
+    queue.push(...def.edges.filter((e) => e.from === id).map((e) => e.to));
+  }
+  return false;
 }
 
 async function finishRun(
@@ -244,26 +273,37 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
 
   const claimed = await withTransaction(async (tx) => {
     const res = await tx.query<DueAutomationRun>(
-      `with candidates as (
+      // One contact of each flow, then the second of each. A long queue never holds the other customers.
+      `with due as (
+         select x.id, x.next_run_at, x.rank
+         from automations a
+         join organizations o on o.id = a.organization_id
+         cross join lateral (
+           select ar.id, ar.next_run_at, row_number() over (order by ar.next_run_at, ar.id) as rank
+           from automation_runs ar
+           join leads l on l.id = ar.lead_id and l.client_id=a.client_id and l.organization_id=a.organization_id
+           where ar.automation_id = a.id and ar.client_id=a.client_id and ar.organization_id=a.organization_id
+             and ar.status in ('active', 'waiting')
+             and ar.next_run_at <= now()
+             and ar.locked_at is null
+             and l.status not in ('bounced', 'unsubscribed')
+             and not exists (
+               select 1 from suppression_list s
+               where s.organization_id = a.organization_id
+                 and (s.client_id is null or s.client_id = a.client_id)
+                 and lower(s.email) = lower(l.email)
+             )
+           order by ar.next_run_at, ar.id
+           limit $1
+         ) x
+         where a.status = 'active'
+           and coalesce(o.overroi_account_status, 'active') <> 'blocked' and o.plan_active
+       ), candidates as (
          select ar.id
          from automation_runs ar
-         join automations a on a.id = ar.automation_id
-         join organizations o on o.id = a.organization_id
-         join leads l on l.id = ar.lead_id and l.client_id=a.client_id and l.organization_id=a.organization_id
-           and ar.client_id=a.client_id and ar.organization_id=a.organization_id
-         where ar.status in ('active', 'waiting')
-           and ar.next_run_at <= now()
-           and ar.locked_at is null
-           and a.status = 'active'
-           and coalesce(o.overroi_account_status, 'active') <> 'blocked' and o.plan_active
-           and l.status not in ('bounced', 'unsubscribed')
-           and not exists (
-             select 1 from suppression_list s
-             where s.organization_id = a.organization_id
-               and (s.client_id is null or s.client_id = a.client_id)
-               and lower(s.email) = lower(l.email)
-           )
-         order by ar.next_run_at asc
+         join due on due.id = ar.id
+         where ar.locked_at is null and ar.status in ('active', 'waiting')
+         order by due.rank, due.next_run_at
          limit $1
          for update of ar skip locked
        )
@@ -312,7 +352,14 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
 
   let processedRuns = 0;
 
-  for (const run of claimed) {
+  for (const [index, run] of claimed.entries()) {
+    if (stopping.now) {
+      await query('update automation_runs set locked_at=null,locked_by=null where id=any($1::bigint[]) and locked_by=$2', [
+        claimed.slice(index).map((r) => r.run_id),
+        WORKER_ID,
+      ]);
+      break;
+    }
     let reserved: { key: string; mailboxId: string } | undefined;
     try {
       const def = run.definition;
@@ -354,7 +401,9 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
         if (node.type === 'wait') {
           if (isResumingWait) {
             // Wait elapsed! For duration -> 'next'; for until_reply -> 'timeout' (if reply happened, imap-sync already moved it!)
-            const handle = node.data.mode === 'until_reply' ? 'timeout' : 'next';
+            // A crash may lose that step. The answer itself was saved, so it still decides.
+            const handle =
+              node.data.mode === 'until_reply' && run.lead_status !== 'replied' ? 'timeout' : 'next';
             await logStep(run.automation_id, run.run_id, node, 'completed', handle);
             isResumingWait = false;
             currNodeId = nextAutomationNodeId(def, node.id, handle);
@@ -446,27 +495,20 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
         if (node.type === 'webhook') {
           if (node.data.url) {
             try {
-              const safeUrl = await assertSafeWebhookUrl(node.data.url);
-              await fetch(safeUrl, {
-                method: 'POST',
-                redirect: 'error',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  event: node.data.eventLabel || 'overb2b.automation.step',
-                  automationId: run.automation_id,
-                  runId: run.run_id,
-                  nodeId: node.id,
-                  lead: {
-                    id: run.lead_id,
-                    email: run.lead_email,
-                    firstName: run.first_name,
-                    lastName: run.last_name,
-                    company: run.company,
-                    roleTitle: run.role_title,
-                    mxProvider: run.mx_provider,
-                  },
-                }),
-                signal: AbortSignal.timeout(8_000),
+              await postWebhook(node.data.url, {
+                event: node.data.eventLabel || 'overb2b.automation.step',
+                automationId: run.automation_id,
+                runId: run.run_id,
+                nodeId: node.id,
+                lead: {
+                  id: run.lead_id,
+                  email: run.lead_email,
+                  firstName: run.first_name,
+                  lastName: run.last_name,
+                  company: run.company,
+                  roleTitle: run.role_title,
+                  mxProvider: run.mx_provider,
+                },
               });
               await logStep(run.automation_id, run.run_id, node, 'completed', 'next', 'http_ok');
             } catch (e) {
@@ -493,6 +535,15 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
             timezone: run.timezone,
             sendDays: run.send_days,
           };
+
+          // Save the position first. After a failure, the steps before this message must not run again.
+          // The wait is over too: an answer from now on must not skip this message.
+          await query(
+            `update automation_runs set current_node_id=$2,status='active',waiting_for_reply=false,wait_until=null,
+               assigned_mailbox_id=$4,updated_at=now()
+             where id=$1 and locked_by=$3 and status in ('active','waiting')`,
+            [run.run_id, node.id, WORKER_ID, assignedMailboxId],
+          );
 
           if (!isInsideSendWindow(now, scheduleConfig)) {
             const nextWindow = computeNextFollowUpDate(now, 0, scheduleConfig);
@@ -527,7 +578,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
             break;
           }
 
-          const creds = decryptJson<MailboxCredentials>(mailbox.credentials_enc);
+          const creds = await mailboxCredentials(mailbox);
           const vars: Record<string, string | null | undefined> = {
             ...(run.custom_vars || {}),
             email: run.lead_email,
@@ -538,6 +589,7 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
             empresa: run.company,
             role: run.role_title,
             cargo: run.role_title,
+            role_title: run.role_title,
             website: run.website,
             sender_name: mailbox.display_name,
           };
@@ -555,7 +607,9 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
               })
             : {};
           const finalSubject = shouldThread
-            ? buildReplySubject(rendered.subject)
+            ? buildReplySubject(
+                (await threadSubject(run.organization_id, mailbox.id, rootMsgId)) || rendered.subject,
+              )
             : rendered.subject;
 
           if (run.lead_status === 'replied') {
@@ -577,8 +631,9 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
             if (repeated.rowCount) {
               await logStep(run.automation_id, run.run_id, node, 'skipped', 'next', 'already_sent');
               currNodeId = nextAutomationNodeId(def, node.id, 'next');
-              if (currNodeId) continue;
-              await finishRun(run, 'end', 'reached_end');
+              if (currNodeId && (await hasUnsentEmail(def, currNodeId, run.run_id))) continue;
+              // Nothing new to say. A circle of waits would hold this contact and the company forever.
+              await finishRun(run, 'end', currNodeId ? 'loop_finished' : 'reached_end');
               parked = true;
               break;
             }
@@ -617,7 +672,9 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
             await tx.query(
               `update mailboxes
                set sent_today = sent_today + 1, sent_total = sent_total + 1,
-                   status = 'active', last_sent_at = now(), last_error = null, updated_at = now()
+                   status = case when status = 'ready' then 'active' else status end, last_sent_at = now(),
+                   send_retry_at = null, last_error = case when last_error like 'IMAP:%' then last_error end,
+                   updated_at = now()
                where id = $1`,
               [mailbox.id],
             );
@@ -732,7 +789,9 @@ export async function processDueAutomationRuns(batchSize = 15): Promise<number> 
         organizationId: run.organization_id,
         clientId: run.client_id,
         email: run.lead_email,
-      });
+      }).catch((e) =>
+        console.error('[AutomationEngine] Falha não registrada:', e instanceof Error ? e.message : e),
+      );
     }
   }
 

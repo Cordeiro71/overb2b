@@ -67,9 +67,11 @@ function Segmented<T extends string>({
 /* ---- Send Email Inspector with 1-click Merge Chips + AI copywriter ---- */
 
 function SendEmailInspector({
+  clientId,
   node,
   onChange,
 }: {
+  clientId: string;
   node: AutomationNodeOf<'send_email'>;
   onChange: (next: AutomationNodeOf<'send_email'>) => void;
 }) {
@@ -94,7 +96,7 @@ function SendEmailInspector({
       const res = await fetch('/api/automations/generate-copy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ offer, targetAudience: audience, stepKind, tone }),
+        body: JSON.stringify({ clientId, offer, targetAudience: audience, stepKind, tone }),
       });
       const data = (await res.json()) as { subject?: string; bodyText?: string; error?: string };
       if (!res.ok) {
@@ -109,6 +111,8 @@ function SendEmailInspector({
         });
         setAiOpen(false);
       }
+    } catch {
+      setAiError('Falha de conexão. Tente novamente.');
     } finally {
       setGenerating(false);
     }
@@ -240,10 +244,12 @@ function SendEmailInspector({
 /* ---- Main Node Inspector ---- */
 
 export function NodeInspector({
+  clientId,
   node,
   onChange,
   onDelete,
 }: {
+  clientId: string;
   node: AutomationNode;
   onChange: (next: AutomationNode) => void;
   onDelete: () => void;
@@ -356,9 +362,28 @@ export function NodeInspector({
                 )}
                 <option value="google">Apenas Google Workspace / Gmail</option>
                 <option value="microsoft">Apenas Microsoft 365 / Outlook</option>
-                <option value="other">Apenas SMTP / PMEs BR</option>
+                <option value="other">Outros provedores (nem Google, nem Microsoft)</option>
               </select>
             </div>
+          )}
+          {node.data.trigger.kind === 'mx_segment' && (
+            <label className="block text-xs font-semibold text-copy">
+              Cargo contém (opcional)
+              <input
+                value={node.data.trigger.roleContains}
+                maxLength={80}
+                placeholder="Ex: diretor"
+                onChange={(e) => {
+                  const t = node.data.trigger;
+                  if (t.kind === 'mx_segment')
+                    onChange({
+                      ...node,
+                      data: { ...node.data, trigger: { ...t, roleContains: e.target.value } },
+                    });
+                }}
+                className="mt-1 w-full border border-rule px-3 py-2 text-xs font-normal"
+              />
+            </label>
           )}
 
           <div>
@@ -377,7 +402,12 @@ export function NodeInspector({
       )}
 
       {node.type === 'send_email' && (
-        <SendEmailInspector node={node} onChange={(next) => onChange(next)} />
+        <SendEmailInspector
+          key={node.id}
+          clientId={clientId}
+          node={node}
+          onChange={(next) => onChange(next)}
+        />
       )}
 
       {node.type === 'wait' && (

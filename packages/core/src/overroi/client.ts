@@ -99,7 +99,7 @@ export async function checkOverRoiAiAccess(
     const status = ent.account_status ?? null;
 
     if (organizationId) {
-      await syncOrganizationAccountStatus(organizationId, status ?? 'active');
+      await syncOrganizationAccountStatus(organizationId, status ?? 'active', sub);
     }
 
     if (status === 'blocked' || status === 'refused' || status === 'app_not_allowed' || status === 'pending') {
@@ -183,14 +183,16 @@ export async function chargeOverRoiAiUsage(input: {
   }
 }
 
+/** Only the account that owns the organization decides. A client or a member never stops everybody else. */
 export async function syncOrganizationAccountStatus(
   organizationId: string,
   status: string,
+  sub: string,
 ): Promise<void> {
   try {
     await query(
-      `update organizations set overroi_account_status = $2, updated_at = now() where id = $1 and overroi_account_status is distinct from $2`,
-      [organizationId, status],
+      `update organizations set overroi_account_status = $2, updated_at = now() where id = $1 and owner_overroi_sub = $3 and overroi_account_status is distinct from $2`,
+      [organizationId, status, sub],
     );
   } catch {
     // Best-effort mirror; do not crash callers when DB isn't active (e.g. unit tests)

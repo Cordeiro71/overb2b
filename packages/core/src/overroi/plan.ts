@@ -39,13 +39,16 @@ const closed = (state: OrganizationPlan['state']): OrganizationPlan => ({
   period: monthStart(),
 });
 
-async function fetchPlan(sub: string): Promise<OrganizationPlan> {
+async function fetchPlan(sub: string): Promise<{ plan: OrganizationPlan; status: string }> {
   const client = getOverRoiIdClient()!;
   const slug = getOverRoiConfig().productSlug;
   const rights = await client.getEntitlements({ sub });
   const period = limitStatus(rights, slug, PLAN_LIMITS.validations).period?.start ?? monthStart();
   if (rights.admin)
-    return { state: 'active', admin: true, name: 'Administração', limits: all(null), period };
+    return {
+      plan: { state: 'active', admin: true, name: 'Administração', limits: all(null), period },
+      status: 'active',
+    };
   const blocked = Boolean(rights.account_status);
   const limits = all(0);
   for (const [name, key] of Object.entries(PLAN_LIMITS) as [PlanLimit, string][]) {
@@ -56,13 +59,14 @@ async function fetchPlan(sub: string): Promise<OrganizationPlan> {
   const product = rights.entitlements[slug];
   const paid = product?.plans.find((p) => !p.default && p.status !== 'canceled') ?? product?.plans[0];
   // Mailboxes are what the product sells. A plan without them does not send.
-  return {
+  const plan: OrganizationPlan = {
     state: limits.mailboxes === 0 ? 'none' : 'active',
     admin: false,
     name: paid?.name ?? null,
     limits,
     period,
   };
+  return { plan, status: rights.account_status ?? 'active' };
 }
 
 /**
@@ -89,14 +93,16 @@ export async function organizationPlan(
   const age = row.age === null ? Infinity : Number(row.age);
   if (mode === 'cached' && row.plan_snapshot && age < FRESH_MS) return row.plan_snapshot;
   let plan: OrganizationPlan;
+  let status: string | null = null;
   try {
-    plan = row.sub ? await fetchPlan(row.sub) : closed('unlinked');
+    if (row.sub) ({ plan, status } = await fetchPlan(row.sub));
+    else plan = closed('unlinked');
   } catch {
     return row.plan_snapshot && age < KEEP_MS ? row.plan_snapshot : closed('unavailable');
   }
   await query(
-    'update organizations set plan_snapshot=$2::jsonb,plan_checked_at=now(),plan_active=$3 where id=$1',
-    [organizationId, JSON.stringify(plan), plan.state === 'active'],
+    'update organizations set plan_snapshot=$2::jsonb,plan_checked_at=now(),plan_active=$3,overroi_account_status=coalesce($4,overroi_account_status) where id=$1 and owner_overroi_sub is not distinct from $5',
+    [organizationId, JSON.stringify(plan), plan.state === 'active', status, row.sub],
   );
   return plan;
 }

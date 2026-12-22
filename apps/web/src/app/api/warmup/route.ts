@@ -31,7 +31,7 @@ export async function GET() {
       query(
         // The network mixes organizations. An address of another one is never shown.
         `select wl.id, wl.subject, wl.status, wl.created_at, mf.email as from_email,
-                case when mf.managed then null else wl.error_message end error_message,
+                case when mf.managed or mt.organization_id<>$1 then null else wl.error_message end error_message,
                 case when mt.organization_id=$1 then mt.email end as to_email
          from warmup_logs wl
          join mailboxes mf on mf.id = wl.from_mailbox_id

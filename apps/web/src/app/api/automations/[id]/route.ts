@@ -6,7 +6,8 @@ import {
   validateAutomationDefinition,
   withTransaction,
 } from '@overb2b/core';
-import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
+import { handleApiError, HttpError, requireAdmin, requireSession } from '@/lib/auth';
+import { assertSchedule, clock, sendDays, timezone } from '@/lib/schedule';
 
 const updateAutomationSchema = z.object({
   name: z.string().min(1).max(200).optional(),
@@ -18,11 +19,14 @@ const updateAutomationSchema = z.object({
   stopOnDomainReply: z.boolean().optional(),
   minDelayMinutes: z.coerce.number().int().min(1).max(60).optional(),
   maxDelayMinutes: z.coerce.number().int().min(1).max(120).optional(),
-  sendWindowStart: z.string().optional(),
-  sendWindowEnd: z.string().optional(),
-  timezone: z.string().optional(),
-  sendDays: z.array(z.number().int().min(1).max(7)).optional(),
-  mailboxIds: z.array(z.string()).optional(),
+  sendWindowStart: clock.optional(),
+  sendWindowEnd: clock.optional(),
+  timezone: timezone.optional(),
+  sendDays: sendDays.optional(),
+  mailboxIds: z
+    .array(z.string().regex(/^[1-9]\d{0,17}$/))
+    .max(200)
+    .optional(),
 });
 
 export async function GET(
@@ -94,18 +98,40 @@ export async function PATCH(
     const { id } = await context.params;
     const body = updateAutomationSchema.parse(await req.json());
 
-    const existingRes = await query<{ id: string; status: string }>(
-      `select id, status from automations where id = $1 and organization_id = $2`,
+    const existingRes = await query<{
+      id: string;
+      status: string;
+      send_window_start: string;
+      send_window_end: string;
+      min_delay_minutes: number;
+      max_delay_minutes: number;
+    }>(
+      `select id, status, send_window_start, send_window_end, min_delay_minutes, max_delay_minutes from automations where id = $1 and organization_id = $2`,
       [id, session.organizationId],
     );
     const existing = existingRes.rows[0];
     if (!existing) {
       return Response.json({ error: 'Fluxo não encontrado.' }, { status: 404 });
     }
-    if (existing.status === 'active' && session.role === 'member')
-      return Response.json({ error: 'Alterar um fluxo ativo exige acesso de administrador.' }, { status: 403 });
+    // A paused flow still has contacts inside and goes back to sending as it is.
+    if (existing.status !== 'draft' && session.role === 'member')
+      return Response.json(
+        { error: 'Alterar um fluxo que já foi ativado exige acesso de administrador.' },
+        { status: 403 },
+      );
+    assertSchedule({
+      start: body.sendWindowStart ?? existing.send_window_start,
+      end: body.sendWindowEnd ?? existing.send_window_end,
+      min: body.minDelayMinutes ?? existing.min_delay_minutes,
+      max: body.maxDelayMinutes ?? existing.max_delay_minutes,
+    });
 
     if (body.definition && existing.status === 'active') {
+      if (getAutomationTrigger(body.definition)?.data.trigger.kind === 'schedule')
+        return Response.json(
+          { error: 'Agendamento diário indisponível. Escolha entrada manual ou por importação.' },
+          { status: 422 },
+        );
       const issues = validateAutomationDefinition(body.definition);
       if (issues.length > 0) {
         return Response.json(
@@ -165,16 +191,17 @@ export async function PATCH(
 
       if (body.mailboxIds !== undefined) {
         await tx.query(`delete from automation_mailboxes where automation_id = $1`, [id]);
-        for (const mbId of body.mailboxIds) {
-          await tx.query(
-            `insert into automation_mailboxes (automation_id, mailbox_id)
-             select $1, m.id from mailboxes m join automations a on a.id=$1
-             where m.id=$2 and m.organization_id=$3 and a.organization_id=$3
-               and (m.client_id is null or m.client_id=a.client_id)
-             on conflict do nothing`,
-            [id, mbId, session.organizationId],
-          );
-        }
+        const linked = await tx.query(
+          `insert into automation_mailboxes (automation_id, mailbox_id)
+           select $1, m.id from mailboxes m join automations a on a.id=$1
+           where m.id=any($2::bigint[]) and m.organization_id=$3 and a.organization_id=$3 and m.archived_at is null
+             and (m.client_id is null or m.client_id=a.client_id)
+           on conflict do nothing`,
+          [id, body.mailboxIds, session.organizationId],
+        );
+        // Silently ignoring one would leave the flow sending from the wrong mailboxes.
+        if (linked.rowCount !== new Set(body.mailboxIds).size)
+          throw new HttpError('Uma caixa não está disponível para este cliente. Revise os remetentes.', 409);
       }
 
       return res.rows[0];
@@ -196,14 +223,30 @@ export async function DELETE(
   try {
     const session = await requireAdmin();
     const { id } = await context.params;
-    const res = await query(
-      `delete from automations where id = $1 and organization_id = $2 returning id`,
-      [id, session.organizationId],
-    );
-    if (res.rows.length === 0) {
-      return Response.json({ error: 'Fluxo não encontrado.' }, { status: 404 });
-    }
-    return Response.json({ deleted: true });
+    // Dispatch records prevent a second first contact and feed the limits. A flow that sent is only archived.
+    const outcome = await withTransaction(async (tx) => {
+      const found = await tx.query<{ used: boolean }>(
+        `select exists(select 1 from outreach_dispatches d join automation_runs r on r.id=d.run_id
+           where r.automation_id=a.id) used from automations a where id=$1 and organization_id=$2 for update`,
+        [id, session.organizationId],
+      );
+      if (!found.rowCount) return null;
+      if (!found.rows[0].used) {
+        await tx.query('delete from automations where id=$1', [id]);
+        return { deleted: true };
+      }
+      await tx.query("update automations set status='archived',updated_at=now() where id=$1", [id]);
+      await tx.query(
+        `update automation_runs set status='exited',outcome='cancelled',exit_reason='flow_archived',waiting_for_reply=false,
+           wait_until=null,locked_at=null,locked_by=null,finished_at=now(),updated_at=now()
+         where automation_id=$1 and status in ('active','waiting')`,
+        [id],
+      );
+      return { archived: true };
+    });
+    return outcome
+      ? Response.json(outcome)
+      : Response.json({ error: 'Fluxo não encontrado.' }, { status: 404 });
   } catch (err) {
     return handleApiError(err);
   }

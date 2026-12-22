@@ -53,7 +53,7 @@ export async function saveMailbox(box: NewMailbox) {
        is_seed_pool=excluded.is_seed_pool, managed=excluded.managed, dns_health=excluded.dns_health,
        dns_score=excluded.dns_score, supplier_uid=coalesce(excluded.supplier_uid,mailboxes.supplier_uid),
        supplier_cancelled_at=case when excluded.supplier_uid is null then mailboxes.supplier_cancelled_at end,
-       paid_until=null, warmup_error=null, warmup_score=null,
+       paid_until=null, send_retry_at=null, resume_status=null, warmup_error=null, warmup_score=null,
        dns_checked_at=now(), archived_at=null, warmup_started_at=now(), last_error=null,
        bounce_base_sent=mailboxes.sent_total, bounce_base_bounced=mailboxes.bounced_total, bounce_rate=0, updated_at=now()
        where mailboxes.archived_at is not null
@@ -104,6 +104,12 @@ export async function archiveMailbox(organizationId: string, id: string): Promis
       `update campaign_leads set status='paused',last_error='A caixa desta sequência foi removida.',
          locked_at=null,locked_by=null,updated_at=now()
        where assigned_mailbox_id=$1 and status='in_progress'`,
+      [id],
+    );
+    await tx.query(
+      `update automation_runs set status='exited',exit_reason='mailbox_removed',waiting_for_reply=false,wait_until=null,
+         last_error='A caixa desta sequência foi removida.',finished_at=now(),locked_at=null,locked_by=null,updated_at=now()
+       where assigned_mailbox_id=$1 and status in ('active','waiting')`,
       [id],
     );
     await tx.query(

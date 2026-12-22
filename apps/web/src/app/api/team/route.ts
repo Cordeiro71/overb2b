@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { query, withTransaction } from '@overb2b/core';
+import { query } from '@overb2b/core';
 import { appUrl, createAccountLink, hashToken, newToken, sendSystemMail } from '@/lib/access';
 import { handleApiError, requireAdmin } from '@/lib/auth';
-import { requireUser } from '@/lib/plan';
+import { requireUser, withOrganizationLock } from '@/lib/plan';
 
 const id = z.string().regex(/^[1-9]\d{0,17}$/);
 const role = z.enum(['admin', 'member']);
@@ -50,9 +50,10 @@ export async function POST(req: Request) {
         'select 1 from organization_invites where organization_id=$1 and lower(email)=$2 and accepted_at is null and expires_at>now()',
         [org, d.email],
       );
-      if (!again.rowCount) await requireUser(org);
       const token = newToken();
-      await withTransaction(async (tx) => {
+      // One at a time, so two invitations cannot take the same last place.
+      await withOrganizationLock(org, async (tx) => {
+        if (!again.rowCount) await requireUser(org);
         await tx.query(
           'delete from organization_invites where organization_id=$1 and lower(email)=$2 and accepted_at is null',
           [org, d.email],
@@ -80,8 +81,8 @@ export async function POST(req: Request) {
       return r.rowCount ? Response.json({ ok: true }) : fail('Convite indisponível.', 404);
     }
 
-    const { rows } = await query<{ role: string; name: string; email: string; is_active: boolean }>(
-      'select role,name,email,is_active from users where id=$1 and organization_id=$2',
+    const { rows } = await query<{ role: string; name: string; email: string; is_active: boolean; linked: boolean }>(
+      'select role,name,email,is_active,overroi_sub is not null linked from users where id=$1 and organization_id=$2',
       [d.id, org],
     );
     const member = rows[0];
@@ -91,6 +92,9 @@ export async function POST(req: Request) {
 
     if (d.action === 'reset') {
       if (!member.is_active) return fail('Reative o acesso antes de redefinir a senha.');
+      // The link would open the identity of that person in every OverRoi product.
+      if (member.linked && d.id !== session.userId)
+        return fail(`${member.name} entra com o OverRoi ID. A senha é trocada pela própria pessoa.`, 409);
       const link = await createAccountLink(d.id, 'reset');
       const sent = await sendSystemMail(
         member.email,

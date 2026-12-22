@@ -7,6 +7,8 @@ export interface MxLookupResult {
   mxHost: string | null;
   provider: MxProvider;
   records: Array<{ exchange: string; priority: number }>;
+  /** The lookup itself failed. Nothing is known about the domain. */
+  failed: boolean;
 }
 
 export interface DnsHealthReport {
@@ -17,6 +19,8 @@ export interface DnsHealthReport {
     ok: boolean;
     provider: MxProvider;
     primaryHost: string | null;
+    /** The DNS did not answer. The report says nothing about the domain. */
+    failed?: boolean;
   };
   spf: {
     ok: boolean;
@@ -99,13 +103,16 @@ export async function lookupMxProvider(domainOrEmail: string): Promise<MxLookupR
       mxHost: primaryHost,
       provider: classifyMxHost(primaryHost),
       records: sorted,
+      failed: false,
     };
-  } catch {
+  } catch (error) {
+    const code = (error as { code?: string }).code || '';
     return {
       domain,
       mxHost: null,
       provider: 'unknown',
       records: [],
+      failed: !['ENOTFOUND', 'ENODATA', 'EBADNAME'].includes(code),
     };
   }
 }
@@ -202,6 +209,7 @@ export async function checkDomainDnsHealth(
       ok: mxOk,
       provider: mxRes.provider,
       primaryHost: mxRes.mxHost,
+      ...(mxRes.failed && { failed: true }),
     },
     spf: {
       ok: spfOk,

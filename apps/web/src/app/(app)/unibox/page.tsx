@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Inbox, RefreshCw, Search } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { AiCategoryBadge } from '@/components/ui';
@@ -59,22 +60,25 @@ function when(value: string) {
 
 export default function UniboxPage() {
   const { selectedClientId } = useClientScope();
-  return <InboxView key={selectedClientId} client={selectedClientId} />;
+  return (
+    <Suspense>
+      <InboxView key={selectedClientId} client={selectedClientId} />
+    </Suspense>
+  );
 }
 
 function InboxView({ client }: { client: string }) {
   const [category, setCategory] = useState('replies');
   const [text, setText] = useState('');
   const search = useSettled(text.trim(), 300);
-  const [link] = useState(() => {
-    const params = new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search);
-    return {
-      id: params.get('threadId') || '',
-      key: params.get('recovery') || '',
-      reason: params.get('reason') || '',
-      review: params.has('review'),
-    };
-  });
+  // The address bar still shows the previous screen while this one is prepared. The router already knows.
+  const params = useSearchParams();
+  const [link] = useState(() => ({
+    id: params.get('threadId') || '',
+    key: params.get('recovery') || '',
+    reason: params.get('reason') || '',
+    review: params.has('review'),
+  }));
   const [recovery, setRecovery] = useState(link.key ? link : null);
   const [activeId, setActiveId] = useState(link.id);
   const [showDetail, setShowDetail] = useState(Boolean(link.id));

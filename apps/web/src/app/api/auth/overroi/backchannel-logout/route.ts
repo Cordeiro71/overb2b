@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { getOverRoiConfig, hasOverRoiServerCredentials, query } from '@overb2b/core';
+import { getOverRoiConfig, hasOverRoiServerCredentials, query, withTransaction } from '@overb2b/core';
 import { ensureDbReady } from '@/lib/auth';
 
 const BACKCHANNEL_EVENT_KEY = 'http://schemas.openid.net/event/backchannel-logout';
@@ -77,30 +77,31 @@ export async function POST(req: Request) {
         ? new Date(Math.max(payload.exp * 1000, Date.now() + 60_000))
         : new Date(Date.now() + 3600_000);
 
-    const inserted = await query<{ jti: string }>(
-      `insert into overroi_logout_jtis (jti, sub, expires_at)
-       values ($1, $2, $3)
-       on conflict (jti) do nothing
-       returning jti`,
-      [jti, sub, expDate.toISOString()],
-    );
+    // One transaction: a failure in the middle must not burn the token, or the retry of OverRoi ID is refused.
+    const fresh = await withTransaction(async (tx) => {
+      const inserted = await tx.query(
+        `insert into overroi_logout_jtis (jti, sub, expires_at)
+         values ($1, $2, $3)
+         on conflict (jti) do nothing`,
+        [jti, sub, expDate.toISOString()],
+      );
+      if (!inserted.rowCount) return false;
+      await tx.query(
+        `update users
+         set session_version = session_version + 1, updated_at = now()
+         where overroi_sub = $1`,
+        [sub],
+      );
+      return true;
+    });
 
-    if (inserted.rows.length === 0) {
+    if (!fresh) {
       return Response.json(
         { error: 'invalid_request', error_description: 'logout_token já utilizado.' },
         { status: 400, headers: { 'Cache-Control': 'no-store' } },
       );
     }
 
-    // Revoke all OverB2B sessions for this OverRoi subject immediately
-    await query(
-      `update users
-       set session_version = session_version + 1, updated_at = now()
-       where overroi_sub = $1`,
-      [sub],
-    );
-
-    // Opportunistic cleanup of expired jtis
     await query(`delete from overroi_logout_jtis where expires_at < now()`).catch(() => {});
 
     return new Response(null, {
@@ -108,6 +109,14 @@ export async function POST(req: Request) {
       headers: { 'Cache-Control': 'no-store' },
     });
   } catch (err) {
+    // Only the errors of the token library carry an ERR_ code. Anything else is a failure here, worth a retry.
+    if (!String((err as { code?: string } | null)?.code || '').startsWith('ERR_J')) {
+      console.error('[OverRoi Backchannel Logout] Falha ao encerrar sessões:', err);
+      return Response.json(
+        { error: 'temporarily_unavailable' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
     console.warn('[OverRoi Backchannel Logout] Token recusado:', err instanceof Error ? err.message : err);
     return Response.json(
       { error: 'invalid_request', error_description: 'logout_token inválido.' },

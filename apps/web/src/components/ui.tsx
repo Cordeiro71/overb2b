@@ -124,7 +124,12 @@ export function Modal({
       className={`modal ${maxWidth}`}
       aria-labelledby={titleId}
       aria-describedby={subtitle ? subtitleId : undefined}
-      onCancel={onClose}
+      onCancel={(e) => {
+        // A file picker inside the window sends the same event when it closes.
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        onClose();
+      }}
     >
       <header>
         <div>
@@ -135,7 +140,7 @@ export function Modal({
             </p>
           )}
         </div>
-        <button onClick={onClose} className="icon-button" aria-label="Fechar">
+        <button type="button" onClick={onClose} className="icon-button" aria-label="Fechar">
           <X size={20} />
         </button>
       </header>

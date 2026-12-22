@@ -3,9 +3,11 @@ import {
   mailboxSlots,
   organizationPlan,
   query,
+  withTransaction,
   type OrganizationPlan,
   type PlanLimit,
 } from '@overb2b/core';
+import type { PoolClient } from 'pg';
 import { HttpError } from './auth';
 
 const things: Record<PlanLimit, [one: string, many: string]> = {
@@ -76,6 +78,16 @@ export const countDomains = async (organizationId: string) =>
       [organizationId],
     )
   ).rows[0].n;
+
+/**
+ * Runs the count and the insert one at a time for each organization, so parallel requests never pass the limit.
+ * The count reads what is already committed, and the lock is only released with the commit.
+ */
+export const withOrganizationLock = <T>(organizationId: string, work: (tx: PoolClient) => Promise<T>) =>
+  withTransaction(async (tx) => {
+    await tx.query("select pg_advisory_xact_lock(hashtext('overb2b:plan'),hashtext($1))", [organizationId]);
+    return work(tx);
+  });
 
 export const requireMailbox = (organizationId: string, wanted = 1) =>
   requireRoom(organizationId, 'mailboxes', () => mailboxSlots(organizationId), wanted);

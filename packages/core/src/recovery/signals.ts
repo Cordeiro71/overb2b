@@ -8,7 +8,8 @@ export function salesDay(date: Date): string {
 // message, never from the day the historical mailbox happens to be imported.
 export function messageDate(text: string, original: Date): Date | null {
   const base = new Date(salesDay(original) + 'T12:00:00Z');
-  const raw = fold(text);
+  // "Atendemos 24/7" is not July 24.
+  const raw = fold(text).replace(/(?<!\b(?:dia|em|ate) )\b24\/7\b(?!\/)/g, ' ');
   const absolute = raw.match(/\b(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{4}|\d{2}))?\b/);
   if (absolute) {
     const [, d, m, y] = absolute;
@@ -46,29 +47,82 @@ const fold = (s: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+const QUOTE = /^(?:\s*>|Em .{0,250}escreveu:|On .{0,250}wrote:|De:\s|From:\s|--\s*$|[-_]{4,})/im;
 export function ownText(body: string) {
+  const own = body.split(QUOTE)[0].trim();
+  if (own || !/^\s*>/m.test(body)) return own;
+  // Some people answer below the quote.
   return body
-    .split(/^(?:\s*>|Em .{0,250}escreveu:|On .{0,250}wrote:|De:\s|From:\s|--\s*$|[-_]{4,})/im)[0]
+    .split('\n')
+    .filter((line) => !/^\s*>|^(?:Em|On) .{0,250}(?:escreveu|wrote):\s*$/i.test(line))
+    .join('\n')
+    .split(QUOTE)[0]
     .trim();
 }
+
+// Loose words are not enough, because an opt-out blocks the address for good. Each form names what must stop.
+const LIST = '(?:e-?mails?|contatos?|enderecos?|cadastros?|nomes?|dados|lista|base|mailing)';
+const OPT_OUT = new RegExp(
+  '\\b(?:' +
+    [
+      'descadastr\\w*',
+      '(?:me|nos) (?:remov|exclu)(?:a|am|e|em|er|ir)',
+      '(?:me|nos) retir(?:e|em|a|ar)',
+      '(?:me|nos) tir(?:e|em|a|ar) d.{0,25}' + LIST,
+      '(?:remov(?:a|am|er)|exclu(?:a|am|ir)|retir(?:e|em|ar)|tir(?:e|em|ar))[ -]?(?:me|nos)',
+      '(?:remov(?:a|am|er)|exclu(?:a|am|ir)|retir(?:e|em|ar)|tir(?:e|em|ar)) (?:o |a |os |as )?(?:meus?|minha|nossos?|nossa|estes?|esses?|este|esse) .{0,20}' +
+        LIST,
+      '(?:remov(?:a|am|er)|exclu(?:a|am|ir)|retir(?:e|em|ar)) (?:(?:meu|nosso) )?(?:contato |e-?mail )?d(?:a|essa|esta|e sua) (?:sua )?(?:lista|base|mailing)',
+      'sair d(?:a|essa|esta|e sua) (?:sua )?(?:lista|base|mailing)',
+      'cancel(?:e|em|ar) (?:a |o )?(?:minha|meu|nossa|nosso) (?:inscri|cadastr|recebiment)\\w*',
+      'par(?:e|em) de (?:me |nos )?(?:enviar|mandar)',
+      'parar de (?:me|nos) (?:enviar|mandar)',
+      'nao (?:me |nos )?(?:envi|mand)(?:e|em) (?:mais\\b|(?:nenhum |outros? |novos? )?(?:e-?mails?|mensage(?:m|ns)|propagandas?|nada)\\b)',
+      'nao (?:me|nos) (?:envi|mand)(?:e|em)(?=\\s*(?:[.!,\\n]|$))',
+      'nao (?:me |nos )?(?:entre|entrem) (?:mais )?em contato(?! (?:com (?!a gente|nossa|esta)|hoje|agora|por ))',
+      'nao (?:quero|queremos|desejo|desejamos|gostaria de) (?:mais )?receber(?! (?:a |o |uma? )?(?:proposta|orcamento|cotacao|ligac))',
+      'unsubscribe',
+      'remove me',
+      'stop emailing',
+    ].join('|') +
+    ')(?![\\w-])',
+);
+// Whoever answers with a single word is asking to leave.
+const ONE_WORD =
+  /^(?:sair|remover|remova|parar|pare|stop|cancelar|cancele|descadastrar|descadastre|excluir|unsubscribe)$/;
+
 export function isOptOut(body: string) {
+  const own = fold(ownText(body));
+  if (ONE_WORD.test((own.split('\n')[0] || '').replace(/[\s.!"']+/g, ' ').trim())) return true;
   // Footer links in a commercial email are not a request from its sender.
-  const text = fold(ownText(body))
+  const text = own
     .replace(/https?:\/\/\S+/g, '')
     .replace(
       /^.*(?:clique aqui|clique para|para (?:se )?descadastr|click (?:here|to)|to unsubscribe|unsubscribe here).*$/gm,
       '',
     );
-  return /\b(descadastr\w*|me remov\w*|remov(?:a|er|am) (?:me|meu|o meu|este|nosso|o nosso|esse)|retir(?:e|ar) (?:me|meu|o meu)|pare de (?:enviar|mandar)|nao (?:me )?(?:envie|mande|entre em contato)|nao quero (?:mais )?receber|unsubscribe|remove me|stop emailing)\b/.test(
-    text,
-  );
+  return OPT_OUT.test(text);
 }
 
+const REFUSAL =
+  /\b(?:sem interesse|nao (?:tenho|temos|ha|vejo|existe) (?:mais |nenhum |nenhuma |muito |qualquer )?(?:interesse|necessidade|demanda)|nao (?:estou|estamos|sou|somos|tenho) (?:mais )?interessad\w*|nao (?:quero|queremos|desejo|desejamos)(?: mais)?(?: (?:nada|contratar|comprar|seguir|continuar|prosseguir|participar|isso)\b|\s*(?:[,.!\n]|$))|nao faz sentido|not interested|no thanks|ja resolv\w*|ja contratamos|nao vamos seguir)/;
+const REQUEST =
+  /\b(?:me (?:lig|cham|mand|envi|pass|procur)\w*|pode(?:m|ria)? (?:me )?(?:enviar|mandar|ligar)|envie|mande|fale comigo)\b/;
+
 export function isRefusal(body: string) {
+  if (isOptOut(body)) return true;
+  const own = fold(ownText(body));
+  if (REFUSAL.test(own)) return true;
+  // "Não precisamos de nota fiscal, pode enviar" is an order.
+  return /\bnao precis(?:o|amos)\b/.test(own) && !REQUEST.test(own);
+}
+
+/** Nobody checked the calendar. A draft may ask for a day, never offer one. */
+export function offersTime(text: string): boolean {
   return (
-    isOptOut(body) ||
-    /\b(sem interesse|nao (?:tenho|temos|quero|estamos interessados|precisamos)|nao ha interesse|nao faz sentido|not interested|ja resolv\w*|ja contratamos|nao vamos seguir)\b/.test(
-      fold(ownText(body)),
+    /\b(?:[01]?\d|2[0-3])(?:h(?:[0-5]\d)?|:[0-5]\d|\s*(?:horas|am|pm))\b/i.test(text) ||
+    /(?:que tal|ligo|ligar|falar|falamos|conversar|conversamos|marcar|marcamos|agendar|reuniao|reunião|encontro|livre|disponível)[^.?!\n]{0,40}(?<!\p{L})(?:hoje|amanhã|amanha|segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|meio-dia)(?!\p{L})/iu.test(
+      text,
     )
   );
 }

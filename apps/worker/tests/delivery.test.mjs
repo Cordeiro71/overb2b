@@ -61,6 +61,8 @@ test('delivery on isolated PostgreSQL', { skip: !process.env.TEST_DATABASE_URL }
   url.searchParams.set('options', '-c search_path=' + schema);
   process.env.DATABASE_URL = url.toString();
   process.env.DRY_RUN_MODE = 'false';
+  // The fake server is on this machine.
+  process.env.ALLOW_LOCAL_WEBHOOKS = 'true';
   const log = console.error;
   console.error = () => {};
   const smtp = await smtpServer();
@@ -123,7 +125,7 @@ test('delivery on isolated PostgreSQL', { skip: !process.env.TEST_DATABASE_URL }
   const job = (id) => one('select * from campaign_leads where id=$1', id);
   const mailbox = (id = box) => one('select * from mailboxes where id=$1', id);
   const tick = async () => {
-    await query("update mailboxes set last_sent_at=now()-interval '1 hour'");
+    await query("update mailboxes set last_sent_at=now()-interval '1 hour',send_retry_at=null");
     return processDueCampaignSends();
   };
 
@@ -155,6 +157,12 @@ test('delivery on isolated PostgreSQL', { skip: !process.env.TEST_DATABASE_URL }
       }
       assert.equal((await job(refused)).status, 'paused');
       assert.match((await mailbox()).last_error, /recusou/);
+      // The mailbox rests before it tries another contact.
+      assert.ok((await mailbox()).send_retry_at > new Date());
+      const waits = await enroll('espera@b.test');
+      assert.equal(await processDueCampaignSends(), 0);
+      assert.equal((await job(waits)).status, 'queued');
+      await query('delete from campaign_leads where id=$1', [waits]);
     },
   );
 

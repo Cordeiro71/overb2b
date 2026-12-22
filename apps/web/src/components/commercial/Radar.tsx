@@ -1,4 +1,5 @@
 'use client';
+import { readCsv } from '@/lib/read-csv';
 import { useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, Settings2, Search } from 'lucide-react';
@@ -287,7 +288,7 @@ export function Market({
         if (file.size > 2000000) throw Error('O limite é de 2 MB.');
         const payload = {
           action: 'market',
-          csv: await file.text(),
+          csv: await readCsv(file),
           version: form(f, 'version'),
           source: form(f, 'source'),
           apply: false,

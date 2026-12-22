@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { query, withTransaction } from '@overb2b/core';
 import { handleApiError, HttpError, requireAdmin, requireSession } from '@/lib/auth';
+import { assertSchedule, clock, sendDays } from '@/lib/schedule';
 
-const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const patchSchema = z.object({
   status: z.enum(['draft', 'paused', 'completed']).optional(),
   name: z.string().trim().min(2).max(200).optional(),
@@ -12,7 +12,7 @@ const patchSchema = z.object({
   maxDelayMinutes: z.coerce.number().int().min(2).max(120).optional(),
   sendWindowStart: clock.optional(),
   sendWindowEnd: clock.optional(),
-  sendDays: z.array(z.number().int().min(1).max(7)).min(1).optional(),
+  sendDays: sendDays.optional(),
   dailyMaxLeads: z.coerce.number().int().min(1).max(5000).optional(),
   mailboxIds: z
     .array(z.string().regex(/^[1-9]\d{0,17}$/))
@@ -112,7 +112,7 @@ export async function PATCH(req: Request, context: Context) {
       const end = body.sendWindowEnd ?? c.send_window_end;
       const min = body.minDelayMinutes ?? c.min_delay_minutes;
       const max = body.maxDelayMinutes ?? c.max_delay_minutes;
-      if (start >= end || min > max) throw new HttpError('Confira os intervalos e a janela de envio.');
+      assertSchedule({ start, end, min, max });
 
       if (body.steps) {
         const { rows: current } = await tx.query(
@@ -158,7 +158,7 @@ export async function PATCH(req: Request, context: Context) {
         await tx.query('delete from campaign_mailboxes where campaign_id=$1', [id]);
         await tx.query(
           'insert into campaign_mailboxes(campaign_id,mailbox_id) select $1,unnest($2::bigint[])',
-          [id, body.mailboxIds],
+          [id, [...new Set(body.mailboxIds)]],
         );
       }
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { hashPassword, query, withTransaction } from '@overb2b/core';
 import { hashToken, limitAccess } from '@/lib/access';
-import { ensureDbReady, handleApiError, setSessionCookie } from '@/lib/auth';
+import { ensureDbReady, handleApiError, HttpError, setSessionCookie } from '@/lib/auth';
 
 const gone = () =>
   Response.json({ error: 'Este convite expirou ou foi cancelado. Peça um novo.' }, { status: 410 });
@@ -53,7 +53,10 @@ export async function POST(req: Request) {
          values($1,$2,$3,$4,$5,now()) on conflict do nothing returning *`,
         [i.organization_id, i.email.toLowerCase(), name, hash, i.role],
       );
-      return added.rows[0] ?? null;
+      // Undoes the acceptance too, so the invitation is not lost.
+      if (!added.rowCount)
+        throw new HttpError('Este e-mail já tem conta no OverB2B. Entre com ela ou peça o convite em outro endereço.', 409);
+      return added.rows[0];
     });
     if (!user) return gone();
     await setSessionCookie({

@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -203,6 +204,11 @@ async def area_totais(request: Request):
         corpo = await request.json()
     except Exception:
         raise _erro(400, "GEOMETRIA_INVALIDA", "Envie um polígono ou um círculo em JSON.") from None
+    # The count takes seconds on a large area. In the event loop it would stop every other request.
+    return await run_in_threadpool(_area_totais, corpo)
+
+
+def _area_totais(corpo):
     if not isinstance(corpo, dict):
         raise _erro(400, "GEOMETRIA_INVALIDA", "Corpo inválido.")
     nivel = corpo.get("nivel")

@@ -6,6 +6,7 @@ import { ClientNav } from '@/components/SectionNav';
 import { Market } from '@/components/commercial/Radar';
 import { EventsFile } from '@/components/commercial/Results';
 import { ChooseClient, Save, field } from '@/components/commercial/common';
+import { readCsv } from '@/lib/read-csv';
 import HistoryImport from '../dashboard/HistoryImport';
 
 const columns = ['email', 'first_name', 'last_name', 'company', 'role', 'cnpj', 'website', 'phone'];
@@ -88,6 +89,7 @@ function Contacts({ csv, client, done }: { csv: string; client: string; done: ()
   );
 }
 function Importer({ id, name }: { id: string; name: string }) {
+  const { canManage } = useClientScope();
   const [file, choose] = useState<File>();
   const [type, set] = useState('');
   const [csv, text] = useState('');
@@ -130,9 +132,11 @@ function Importer({ id, name }: { id: string; name: string }) {
     <div className="space-y-5 text-sm">
       <div className="flex flex-wrap items-center gap-4 justify-between">
         <h2 className="section-title">{name}</h2>
-        <button className="btn secondary" onClick={() => show(true)}>
-          Histórico de 90 dias
-        </button>
+        {canManage && (
+          <button className="btn secondary" onClick={() => show(true)}>
+            Histórico de 90 dias
+          </button>
+        )}
       </div>
       <label className="block">
         Arquivo CSV
@@ -146,7 +150,7 @@ function Importer({ id, name }: { id: string; name: string }) {
             pick('');
             if (f) {
               if (f.size > 2000000) return warn('O limite é de 2 MB.');
-              pick(await f.text(), f);
+              pick(await readCsv(f), f);
             }
           }}
         />
@@ -209,7 +213,9 @@ function Importer({ id, name }: { id: string; name: string }) {
           </p>
           <pre className="overflow-auto bg-soft p-3 text-xs">{csv.split(/\r?\n/, 4).join('\n')}</pre>
           <div key={version}>
-            {type === 'market' ? (
+            {!canManage && type && type !== 'contacts' ? (
+              <p>Só administradores importam empresas, conversas e resultados.</p>
+            ) : type === 'market' ? (
               <Market client={id} file={supplied} finish={done} />
             ) : type === 'events' ? (
               <EventsFile client={id} file={supplied} refresh={done} />

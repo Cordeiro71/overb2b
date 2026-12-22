@@ -123,7 +123,13 @@ function Change({
       subtitle={item.email + ' · ' + item.client}
       maxWidth="max-w-md"
     >
-      <form action={submit} className="space-y-5 text-sm">
+      <form
+        // An action would reset the fields after an error, and a retry could save the wrong date.
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy) void submit(new FormData(e.currentTarget));
+        }}
+        className="space-y-5 text-sm">
         {action === 'assign' && (
           <label className="block">
             Responsável

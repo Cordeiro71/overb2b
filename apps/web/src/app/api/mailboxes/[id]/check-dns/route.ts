@@ -7,7 +7,7 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     const { id } = await context.params;
 
     const mbRes = await query<{ id: string; domain: string; provider: string }>(
-      `select id, domain, provider from mailboxes where id = $1 and organization_id = $2`,
+      `select id, domain, provider from mailboxes where id = $1 and organization_id = $2 and archived_at is null`,
       [id, session.organizationId],
     );
     const mb = mbRes.rows[0];
@@ -16,6 +16,8 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     }
 
     const report = await checkDomainDnsHealth(mb.domain);
+    if (report.mx.failed)
+      return Response.json({ error: 'O DNS não respondeu. Tente de novo em instantes.' }, { status: 503 });
     const mxGroup =
       mb.provider === 'google'
         ? 'google'

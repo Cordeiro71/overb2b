@@ -244,6 +244,8 @@ def csv_cell(value):
         return ""
     if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
         return "'" + value
+    if isinstance(value, float):
+        return str(value).replace(".", ",")
     return value
 
 
@@ -256,8 +258,10 @@ def exportar_csv(store: Store, filtros: dict[str, Any], ordem: str = "nome") -> 
         )
         colunas = [d[0] for d in cursor.description]
         linhas = cursor.fetchall()
+    # O Excel em português abre assim em colunas e com acentos: marca de UTF-8 e ponto e vírgula.
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    buf.write("\ufeff")
+    writer = csv.writer(buf, delimiter=";")
     writer.writerow(colunas)
     for linha in linhas:
         writer.writerow([csv_cell(v) for v in linha])

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
+import { useData } from '@/lib/data';
 import { MailboxStatusBadge, MxBadge } from '@/components/ui';
 
 import { MessageEditor } from '@/components/MessageEditor';
@@ -29,7 +30,8 @@ interface MailboxOption {
 export default function NewCampaignPage() {
   const router = useRouter();
   const { clients, selectedClientId, setSelectedClientId } = useClientScope();
-  const [mailboxes, setMailboxes] = useState<MailboxOption[]>([]);
+  const boxes = useData<{ mailboxes: MailboxOption[] }>('/api/mailboxes');
+  const mailboxes = boxes.data?.mailboxes || [];
 
   const [clientId, setClientId] = useState(selectedClientId || '');
   const [name, setName] = useState('');
@@ -88,12 +90,6 @@ export default function NewCampaignPage() {
         .catch(() => {});
     return () => ac.abort();
   }, [clientId]);
-  useEffect(() => {
-    fetch('/api/mailboxes')
-      .then((r) => r.json())
-      .then((d) => setMailboxes(d.mailboxes || []))
-      .catch(() => setError('Falha ao carregar caixas.'));
-  }, []);
   function addStep() {
     setSteps((prev) => [
       ...prev,
@@ -333,10 +329,19 @@ export default function NewCampaignPage() {
               <h2 className="text-base font-semibold text-ink">
                 Caixas de envio ({selectedMailboxes.length} selecionadas)
               </h2>
-              {pool.length === 0 ? (
+              {!boxes.data ? (
+                boxes.error ? (
+                  <button type="button" className="text-xs text-danger" onClick={boxes.reload}>
+                    {boxes.error}
+                  </button>
+                ) : (
+                  <p className="text-xs text-muted">Carregando caixas…</p>
+                )
+              ) : !clientId ? (
+                <p className="text-xs text-muted">Escolha o cliente para ver as caixas disponíveis.</p>
+              ) : pool.length === 0 ? (
                 <p className="text-xs text-warning">
-                  Você ainda não conectou nenhuma caixa postal. Use a opção Conectar caixa em Caixas de
-                  e-mail.
+                  Nenhuma caixa disponível para este cliente. Conecte uma em Caixas de e-mail.
                 </p>
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2">

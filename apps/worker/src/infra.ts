@@ -30,17 +30,29 @@ const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).slic
 const today = () =>
   new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 
+// Accounts OverRoi ID does not answer about must not take the place of the others in every round.
+const tried = new Map<string, number>();
+
 /** Plans change in OverRoi ID. Without this, a campaign would keep sending after the plan ended. */
 export async function refreshPlans(limit = 20): Promise<void> {
   const { rows } = await query<{ id: string }>(
     `select id from organizations o
      where (plan_checked_at is null or plan_checked_at<now()-interval '30 minutes')
+       and id<>all($2::bigint[])
        and (exists(select 1 from mailboxes where organization_id=o.id and archived_at is null)
          or exists(select 1 from mailbox_orders where organization_id=o.id and status in ('queued','creating')))
      order by plan_checked_at nulls first limit $1`,
-    [limit],
+    [limit, [...tried].filter(([, at]) => at > Date.now() - 30 * 60_000).map(([id]) => id)],
   );
-  for (const { id } of rows) await organizationPlan(id, 'fresh');
+  for (const { id } of rows) {
+    tried.set(id, Date.now());
+    await organizationPlan(id, 'fresh');
+  }
+  // OverRoi ID did not answer about this account for a week. The last answer is too old to keep sending.
+  await query(
+    `update organizations set plan_active=false where plan_active and plan_checked_at<now()-interval '7 days'
+       and owner_overroi_sub is not null`,
+  );
 }
 
 /* ---- Domains ---- */
@@ -81,7 +93,11 @@ export async function syncDomains(access: InboxKitAccess): Promise<void> {
       match = (await inboxKitDomains(access, { keywords: domain.name })).find(
         (f) => f.name === domain.name,
       );
-    let status = match ? (DOMAIN_STATUS[match.status] ?? 'failed') : null;
+    // A state we do not know yet is not a failure.
+    let status = match
+      ? (DOMAIN_STATUS[match.status] ??
+        (/fail|cancel|delet|reject|suspend|expired/.test(match.status) ? 'failed' : 'preparing'))
+      : null;
     // Only a domain bought somewhere else asks the person to change the nameservers.
     if (domain.source !== 'nameservers' && status === 'waiting_dns') status = 'preparing';
     if (domain.source !== 'nameservers' && status === 'expired') status = 'failed';
@@ -153,6 +169,7 @@ export async function placeOrders(access: InboxKitAccess): Promise<void> {
      from mail_domains d where d.id=o.domain_id and o.status='queued' and d.status in ('failed','removed')`,
   );
   for (const order of await claimOrders('queued', 10)) {
+    let buying = false;
     try {
       if (order.attempted_at) {
         // A purchase was sent and its answer was lost. Look for the mailbox before paying again.
@@ -183,7 +200,14 @@ export async function placeOrders(access: InboxKitAccess): Promise<void> {
         continue;
       }
       // Saved before paying: after a crash, the next round looks for the mailbox instead of buying again.
-      await query('update mailbox_orders set attempted_at=now() where id=$1', [order.id]);
+      const mine = await query(
+        `update mailbox_orders set attempted_at=now() where id=$1 and status='queued'
+           and date_trunc('milliseconds',attempted_at) is not distinct from $2::timestamptz returning id`,
+        [order.id, order.attempted_at],
+      );
+      // Another worker took this order after the lock expired.
+      if (!mine.rowCount) continue;
+      buying = true;
       const uid = await inboxKitBuy(access, {
         first_name: order.first_name,
         last_name: order.last_name,
@@ -194,10 +218,10 @@ export async function placeOrders(access: InboxKitAccess): Promise<void> {
     } catch (e) {
       const status = e instanceof SupplierError ? e.status : 0;
       const refused = e instanceof SupplierError && !e.uncertain;
-      // A refusal is an answer: nothing was bought.
-      if (refused) await query('update mailbox_orders set attempted_at=null where id=$1', [order.id]);
+      // A refusal of the purchase is an answer: nothing was bought. A refusal of the search says nothing about it.
+      if (refused && buying) await query('update mailbox_orders set attempted_at=null where id=$1', [order.id]);
       // Balance, key and rate problems belong to the operator. The customer only waits.
-      if (!refused || [401, 402, 403, 404, 429].includes(status))
+      if (!refused || !buying || [401, 402, 403, 404, 429].includes(status))
         await later(order.id, status === 429 ? 2 : refused ? 15 : 5, reason(e));
       else
         await fail(
@@ -303,7 +327,8 @@ async function finish(order: Order, password: string, externalWarmup: boolean) {
 export async function cancelRemoved(access: InboxKitAccess): Promise<void> {
   const { rows } = await query<{ id: string; supplier_uid: string }>(
     `select id,supplier_uid from mailboxes
-     where archived_at is not null and supplier_uid is not null and supplier_cancelled_at is null limit 20`,
+     where archived_at is not null and supplier_uid is not null and supplier_cancelled_at is null
+     order by random() limit 20`,
   );
   for (const box of rows) {
     try {
@@ -313,6 +338,11 @@ export async function cancelRemoved(access: InboxKitAccess): Promise<void> {
         [box.id, until],
       );
     } catch (e) {
+      // The supplier does not know this mailbox any more. There is nothing left to cancel.
+      if (e instanceof SupplierError && e.status === 404) {
+        await query('update mailboxes set supplier_cancelled_at=now(),warmup_error=null where id=$1', [box.id]);
+        continue;
+      }
       console.error(`[Caixas] Cancelamento da caixa ${box.id} falhou:`, reason(e));
       await query('update mailboxes set warmup_error=$2 where id=$1', [
         box.id,

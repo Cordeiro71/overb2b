@@ -1,8 +1,10 @@
 import { cookies } from 'next/headers';
+import { ZodError } from 'zod';
 import {
   query,
   runMigrations,
   signSessionToken,
+  SsrfBlockedError,
   verifySessionToken,
   type AiCallContext,
   type SessionPayload,
@@ -155,10 +157,20 @@ export function handleApiError(err: unknown): Response {
   if (err instanceof Error && err.message === 'UNAUTHORIZED') {
     return Response.json({ error: 'Sessão expirada ou não autenticada.' }, { status: 401 });
   }
+  // The person sees which field to fix. Messages the library writes by itself are in English.
+  if (err instanceof ZodError) {
+    const message = err.errors[0]?.message || '';
+    return Response.json(
+      { error: /^(?:Required|Invalid|Expected|String|Number|Array|Too|Unrecognized)\b/.test(message) || !message ? 'Confira os campos informados.' : message },
+      { status: 400 },
+    );
+  }
+  if (err instanceof SyntaxError) return Response.json({ error: 'Requisição inválida.' }, { status: 400 });
+  if (err instanceof SsrfBlockedError) return Response.json({ error: err.message }, { status: 400 });
   if (err instanceof HttpError) return Response.json({ error: err.message }, { status: err.status });
   // Identifiers arrive as text. Postgres rejects the malformed ones.
   const code = (err as { code?: string } | null)?.code;
-  if (code === '22P02' || code === '22003')
+  if (code === '22P02' || code === '22003' || code === '22021')
     return Response.json({ error: 'Identificador inválido.' }, { status: 400 });
   console.error('[OverB2B API Error]', err);
   // Database and provider messages stay in the log.

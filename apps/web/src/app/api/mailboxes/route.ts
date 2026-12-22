@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { platformKeys, query } from '@overb2b/core';
 import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
 import { connectMailbox, mailboxSchema } from '@/lib/mailboxes';
-import { requireMailbox } from '@/lib/plan';
+import { requireMailbox, withOrganizationLock } from '@/lib/plan';
 
 export async function GET(req: Request) {
   try {
@@ -14,7 +14,8 @@ export async function GET(req: Request) {
     let clientClause = '';
     if (clientId) {
       params.push(clientId);
-      clientClause = `and m.client_id = $2`;
+      // Shared mailboxes also send for this client.
+      clientClause = `and (m.client_id = $2 or m.client_id is null)`;
     }
 
     const [res, keys] = await Promise.all([
@@ -63,8 +64,10 @@ export async function POST(req: Request) {
       ).rowCount
     )
       return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
-    await requireMailbox(session.organizationId);
-    const { mailbox, dnsScore } = await connectMailbox(session.organizationId, body);
+    const { mailbox, dnsScore } = await withOrganizationLock(session.organizationId, async () => {
+      await requireMailbox(session.organizationId);
+      return connectMailbox(session.organizationId, body);
+    });
     return Response.json({ mailbox, dnsScore }, { status: 201 });
   } catch (err) {
     if (err instanceof z.ZodError) {

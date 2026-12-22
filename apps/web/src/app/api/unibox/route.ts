@@ -67,8 +67,8 @@ export async function GET(req: Request) {
     ];
 
     const [list, counts] = await Promise.all([
-      query<{ id: string; last_message_at: Date }>(
-        `select t.id,t.client_id,t.contact_name,t.contact_email,t.subject,t.ai_category,t.is_unread,t.status,
+      query<{ id: string; cursor: string }>(
+        `select t.id,to_char(t.last_message_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') cursor,t.client_id,t.contact_name,t.contact_email,t.subject,t.ai_category,t.is_unread,t.status,
            left(t.ai_summary,320) ai_summary,t.last_message_at,upcoming.next_due_at,l.company lead_company,
            c.name client_name,m.email mailbox_email,
            (select left(msg.body_text,320) from conversation_messages msg where msg.thread_id=t.id
@@ -104,7 +104,7 @@ export async function GET(req: Request) {
     return Response.json({
       threads,
       ...counts.rows[0],
-      next: more && last ? last.last_message_at.toISOString() + '_' + last.id : null,
+      next: more && last ? last.cursor + '_' + last.id : null,
     });
   } catch (err) {
     return handleApiError(err);

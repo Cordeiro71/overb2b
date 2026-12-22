@@ -83,7 +83,8 @@ export async function importOutcomes(
     throw new CommercialError(
       'Confira a empresa no Radar ou o ID já usado com outros dados no registro ' + report.invalid + '.',
     );
-  if (Number(report.spent) + Number(report.cost) > profile.budget)
+  // Sales and losses cost nothing and always fit.
+  if (Number(report.cost) > 0 && Number(report.spent) + Number(report.cost) > profile.budget)
     throw new CommercialError('O lote excede o teto de gastos de 90 dias do cliente.');
   if (apply)
     await tx.query(

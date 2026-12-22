@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useState } from 'react';
 import { RefreshCw, XCircle } from 'lucide-react';
+import { useClientScope } from '@/components/ClientContext';
 import { Badge, MxBadge } from '@/components/ui';
+import { send, useData } from '@/lib/data';
 
 interface RunRow {
   id: string;
@@ -39,27 +41,21 @@ export function RunsTab({
   nodeName: (id: string) => string;
 }) {
   const [filter, setFilter] = useState('all');
-  const [runs, setRuns] = useState<RunRow[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await fetch(`/api/automations/${automationId}/runs?filter=${filter}`);
-      const data = (await res.json()) as { runs: RunRow[] };
-      setRuns(data.runs || []);
-    } finally {
-      setLoading(false);
-    }
-  }, [automationId, filter]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { canManage } = useClientScope();
+  const { data, error, reload: load } = useData<{ runs: RunRow[] }>(
+    `/api/automations/${automationId}/runs?filter=${filter}`,
+  );
+  const runs = data?.runs || [];
+  const [notice, warn] = useState('');
 
   async function cancelRun(runId: string) {
     if (!confirm('Remover este lead da sequência ativa?')) return;
-    await fetch(`/api/automations/${automationId}/runs?runId=${runId}`, { method: 'DELETE' });
+    warn('');
+    try {
+      await send(`/api/automations/${automationId}/runs?runId=${runId}`, 'DELETE');
+    } catch (e) {
+      warn((e as Error).message);
+    }
     await load();
   }
 
@@ -89,6 +85,14 @@ export function RunsTab({
         </button>
       </div>
 
+      {notice && (
+        <p role="alert" className="text-sm text-danger">
+          {notice}
+        </p>
+      )}
+      {runs.length >= 150 && (
+        <p className="text-xs text-muted">Mostrando as 150 entradas mais recentes.</p>
+      )}
       <div className="data-table">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -103,10 +107,16 @@ export function RunsTab({
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
-              {loading ? (
+              {!data ? (
                 <tr>
                   <td colSpan={6} className="px-5 py-8 text-center text-muted">
-                    Carregando execuções...
+                    {error ? (
+                      <button className="text-danger" onClick={load}>
+                        {error}
+                      </button>
+                    ) : (
+                      'Carregando contatos…'
+                    )}
                   </td>
                 </tr>
               ) : runs.length === 0 ? (
@@ -185,7 +195,7 @@ export function RunsTab({
                         {new Date(r.entered_at).toLocaleString('pt-BR')}
                       </td>
                       <td data-label="Ação" className="px-5 py-3 text-right">
-                        {isOpen && (
+                        {isOpen && canManage && (
                           <button
                             onClick={() => cancelRun(r.id)}
                             className="inline-flex items-center gap-1 border border-line bg-negative px-2.5 py-1 text-xs font-medium text-danger hover:bg-negative"

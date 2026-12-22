@@ -34,7 +34,7 @@ const statusText: Record<Domain['status'], string> = {
 export default function BuyPage() {
   const router = useRouter();
   const { clients, selectedClientId, canManage } = useClientScope();
-  const { data, error: failed, reload } = useData<Infra>('/api/infra', { every: 20_000 });
+  const { data, error: failed, reload } = useData<Infra>(canManage ? '/api/infra' : null, { every: 20_000 });
   const [picked, pick] = useState<string>();
   const [adding, add] = useState(false);
   const [boxes, change] = useState<Box[]>([empty]);
@@ -42,7 +42,13 @@ export default function BuyPage() {
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
 
-  if (!canManage) return <p className="text-sm text-muted">Somente administradores contratam caixas.</p>;
+  if (!canManage)
+    return (
+      <div className="space-y-2 text-sm">
+        <h1 className="page-title">Contratar caixas</h1>
+        <p className="text-muted">Somente administradores contratam caixas.</p>
+      </div>
+    );
   if (!data)
     return failed ? (
       <button className="text-sm text-danger" onClick={reload}>
@@ -262,7 +268,7 @@ export default function BuyPage() {
                     Cliente
                     <select className={field} value={client} onChange={(e) => choose(e.target.value)}>
                       <option value="">Compartilhada entre clientes</option>
-                      {clients.map((c) => (
+                      {clients.filter((c) => c.status === 'active').map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.name}
                         </option>

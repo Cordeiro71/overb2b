@@ -29,13 +29,19 @@ export function clearData() {
 
 const cached = (url: string) => {
   const entry = store.get(url);
-  return entry && Date.now() - entry.at < MAX_AGE ? entry : undefined;
+  // What is on screen stays there, even old. The next check replaces it.
+  return entry && (listeners.has(url) || Date.now() - entry.at < MAX_AGE) ? entry : undefined;
 };
 
 function save(url: string, data: unknown) {
   store.delete(url);
   store.set(url, { data, at: Date.now() });
-  if (store.size > LIMIT) store.delete(store.keys().next().value!);
+  if (store.size > LIMIT)
+    for (const old of store.keys())
+      if (!listeners.has(old) && old !== url) {
+        store.delete(old);
+        break;
+      }
   listeners.get(url)?.forEach((notify) => notify());
 }
 
@@ -157,7 +163,7 @@ export function useSettled<T>(value: T, delay = 300): T {
 /** Sends a change and returns a message ready to show when it fails. */
 export async function send<T = Record<string, unknown>>(
   url: string,
-  method: 'POST' | 'PATCH' | 'DELETE',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   body?: unknown,
 ): Promise<T> {
   let res: Response;
@@ -171,6 +177,10 @@ export async function send<T = Record<string, unknown>>(
     throw new RequestError('Falha de conexão. Tente novamente.', 0);
   }
   const data = await res.json().catch(() => null);
+  if (res.status === 401) {
+    clearData();
+    window.location.assign('/login');
+  }
   if (!res.ok)
     throw new RequestError(data?.error || 'Não foi possível concluir. Tente novamente.', res.status);
   return data as T;

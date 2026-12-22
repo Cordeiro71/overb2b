@@ -1,5 +1,5 @@
 import { query } from '@overb2b/core';
-import { handleApiError, requireSession } from '@/lib/auth';
+import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
 
 export async function GET(
   req: Request,
@@ -44,23 +44,26 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const session = await requireSession();
+    const session = await requireAdmin();
     const { id } = await context.params;
     const { searchParams } = new URL(req.url);
     const runId = searchParams.get('runId');
     if (!runId) {
-      return Response.json({ error: 'runId é obrigatório' }, { status: 400 });
+      return Response.json({ error: 'Escolha o contato.' }, { status: 400 });
     }
 
-    await query(
+    const { rowCount } = await query(
       `update automation_runs
        set status = 'exited', outcome = 'cancelled', exit_reason = 'removed_manually',
-           waiting_for_reply = false, finished_at = now(), updated_at = now()
-       where id = $1 and automation_id = $2 and organization_id = $3`,
+           waiting_for_reply = false, wait_until = null, locked_at = null, locked_by = null,
+           finished_at = now(), updated_at = now()
+       where id = $1 and automation_id = $2 and organization_id = $3 and status in ('active','waiting')`,
       [runId, id, session.organizationId],
     );
 
-    return Response.json({ cancelled: true });
+    return rowCount
+      ? Response.json({ cancelled: true })
+      : Response.json({ error: 'Este contato já saiu do fluxo.' }, { status: 409 });
   } catch (err) {
     return handleApiError(err);
   }

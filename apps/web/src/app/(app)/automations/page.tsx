@@ -2,7 +2,7 @@
 import { CampaignNav } from '@/components/SectionNav';
 
 import React, { useEffect, useState } from 'react';
-import { useData } from '@/lib/data';
+import { send, useData } from '@/lib/data';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Copy, Pause, Play, Plus, Trash2, Workflow } from 'lucide-react';
@@ -30,8 +30,8 @@ interface AutomationListItem {
 
 export default function AutomationsPage() {
   const router = useRouter();
-  const { clients, selectedClientId } = useClientScope();
-  const { data, reload: load } = useData<{ automations: AutomationListItem[] }>(
+  const { clients, selectedClientId, canManage } = useClientScope();
+  const { data, error: failed, reload: load } = useData<{ automations: AutomationListItem[] }>(
     '/api/automations' + (selectedClientId ? '?clientId=' + selectedClientId : ''),
   );
   const items = data?.automations || [];
@@ -43,6 +43,7 @@ export default function AutomationsPage() {
   const [newClientId, setNewClientId] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
+  const [notice, warn] = useState('');
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -88,6 +89,8 @@ export default function AutomationsPage() {
       }
       setCreateOpen(false);
       router.push(`/automations/${data.automation.id}`);
+    } catch {
+      setError('Falha de conexão. Tente novamente.');
     } finally {
       setCreating(false);
     }
@@ -107,31 +110,40 @@ export default function AutomationsPage() {
       )
     )
       return;
-    const res = await fetch(`/api/automations/${item.id}/status`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: next }),
-    });
-    if (!res.ok) {
-      router.push(`/automations/${item.id}`);
-      return;
+    warn('');
+    try {
+      await send(`/api/automations/${item.id}/status`, 'POST', { status: next });
+    } catch (e) {
+      warn(item.name + ' · ' + (e as Error).message);
     }
     await load();
   }
 
   async function handleDuplicate(id: string, e: React.MouseEvent) {
     e.stopPropagation();
-    const res = await fetch(`/api/automations/${id}/duplicate`, { method: 'POST' });
-    const data = (await res.json()) as { automation?: { id: string } };
-    if (data.automation?.id) {
-      router.push(`/automations/${data.automation.id}`);
+    warn('');
+    try {
+      const copy = await send<{ automation: { id: string } }>(`/api/automations/${id}/duplicate`, 'POST');
+      router.push(`/automations/${copy.automation.id}`);
+    } catch (e) {
+      warn((e as Error).message);
     }
   }
 
   async function handleDelete(id: string, e: React.MouseEvent) {
     e.stopPropagation();
-    if (!confirm('Excluir este fluxo de prospecção?')) return;
-    await fetch(`/api/automations/${id}`, { method: 'DELETE' });
+    if (
+      !confirm(
+        'Excluir este fluxo? Quem está nele para de receber mensagens. Se ele já enviou, o histórico fica guardado.',
+      )
+    )
+      return;
+    warn('');
+    try {
+      await send(`/api/automations/${id}`, 'DELETE');
+    } catch (e) {
+      warn((e as Error).message);
+    }
     await load();
   }
 
@@ -148,13 +160,27 @@ export default function AutomationsPage() {
       </div>
       <CampaignNav />
 
+      {notice && (
+        <p role="alert" className="bg-negative px-4 py-3 text-sm text-danger">
+          {notice}
+        </p>
+      )}
+
       {/* Existing Automations Table */}
       <div className="data-table">
         <div className="border-b border-line px-5 py-4">
           <h2 className="text-sm font-bold text-ink">Meus fluxos</h2>
         </div>
         {loading ? (
-          <div className="p-8 text-center text-sm text-muted">Carregando fluxos...</div>
+          <div className="p-8 text-center text-sm text-muted">
+            {failed ? (
+              <button className="text-danger" onClick={load}>
+                {failed}
+              </button>
+            ) : (
+              'Carregando fluxos…'
+            )}
+          </div>
         ) : items.length === 0 ? (
           <div className="p-12 text-center">
             <Workflow className="mx-auto h-10 w-10 text-muted" />
@@ -231,17 +257,20 @@ export default function AutomationsPage() {
                     </td>
                     <td data-label="Ações" className="px-5 py-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <button
-                          onClick={(e) => toggleStatus(item, e)}
-                          title={item.status === 'active' ? 'Pausar' : 'Ativar'}
-                          className="border border-line p-1.5 text-copy hover:bg-soft"
-                        >
-                          {item.status === 'active' ? (
-                            <Pause className="h-3.5 w-3.5 text-warning" />
-                          ) : (
-                            <Play className="h-3.5 w-3.5 text-accent" />
-                          )}
-                        </button>
+                        {canManage && (
+                          <button
+                            onClick={(e) => toggleStatus(item, e)}
+                            title={item.status === 'active' ? 'Pausar' : 'Ativar'}
+                            aria-label={(item.status === 'active' ? 'Pausar ' : 'Ativar ') + item.name}
+                            className="border border-line p-1.5 text-copy hover:bg-soft"
+                          >
+                            {item.status === 'active' ? (
+                              <Pause className="h-3.5 w-3.5 text-warning" />
+                            ) : (
+                              <Play className="h-3.5 w-3.5 text-accent" />
+                            )}
+                          </button>
+                        )}
                         <button
                           onClick={(e) => handleDuplicate(item.id, e)}
                           title="Duplicar"
@@ -249,13 +278,16 @@ export default function AutomationsPage() {
                         >
                           <Copy className="h-3.5 w-3.5" />
                         </button>
-                        <button
-                          onClick={(e) => handleDelete(item.id, e)}
-                          title="Excluir"
-                          className="border border-line p-1.5 text-muted hover:border-line hover:bg-negative hover:text-danger"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canManage && (
+                          <button
+                            onClick={(e) => handleDelete(item.id, e)}
+                            title="Excluir"
+                            aria-label={'Excluir ' + item.name}
+                            className="border border-line p-1.5 text-muted hover:border-line hover:bg-negative hover:text-danger"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -319,7 +351,7 @@ export default function AutomationsPage() {
               className="w-full border border-rule px-3 py-2 text-sm"
             >
               <option value="">Escolha o cliente</option>
-              {clients.map((c) => (
+              {clients.filter((c) => c.status === 'active').map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>

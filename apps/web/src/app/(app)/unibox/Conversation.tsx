@@ -5,6 +5,7 @@ import { Archive, Ban, MailOpen, RefreshCw, Send, Sparkles, Wand2 } from 'lucide
 import { Outcome, request } from '@/components/commercial/common';
 import { Returns } from './Returns';
 import { AiCategoryBadge } from '@/components/ui';
+import { send } from '@/lib/data';
 
 interface ThreadSummary {
   id: string;
@@ -28,6 +29,7 @@ interface ThreadDetail extends ThreadSummary {
   mailbox_archived: boolean;
   status: string;
   meeting_due: string | null;
+  pending_reply: { to: string | null; at: string; settled: boolean } | null;
   client_id: string | null;
   lead_company: string | null;
   lead_role: string | null;
@@ -43,6 +45,9 @@ interface MessageRow {
   body_text: string;
   sent_at: string;
 }
+
+/** What was being written in each conversation, while the app is open. */
+const drafts = new Map<string, string>();
 
 export function Conversation({
   clientId,
@@ -79,11 +84,12 @@ export function Conversation({
     fact?: string;
     risk: boolean;
   }>();
-  const [replyText, setReplyText] = useState('');
-  const edited = React.useRef(false);
+  const [replyText, setReplyText] = useState(() => drafts.get(activeId) || '');
+  const edited = React.useRef(drafts.has(activeId));
+  // The server recognizes a second try of the same reply by this key.
+  const requestKey = React.useRef(crypto.randomUUID());
   const ignoreBrief = React.useRef(false);
   const [booking, suggestBooking] = useState<string>();
-  const [uncertain, check] = useState(false);
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
   const [classifying, setClassifying] = useState(false);
@@ -159,7 +165,7 @@ export function Conversation({
 
   async function handleSendReply(e: React.FormEvent) {
     e.preventDefault();
-    if (!activeId || !replyText.trim() || sending || uncertain) return;
+    if (!activeId || !replyText.trim() || sending || detail?.pending_reply) return;
     ignoreBrief.current = true;
     setSending(true);
     setNotice(null);
@@ -167,29 +173,85 @@ export function Conversation({
       const res = await fetch(`/api/unibox/${activeId}/reply`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bodyText: replyText, recoveryKey: recovery?.key }),
+        body: JSON.stringify({
+          bodyText: replyText,
+          recoveryKey: recovery?.key,
+          requestKey: requestKey.current,
+        }),
       });
-      const data = (await res.json()) as { message?: MessageRow; simulated?: boolean; error?: string };
+      const data = (await res.json()) as {
+        message?: MessageRow;
+        simulated?: boolean;
+        repeated?: boolean;
+        notSent?: boolean;
+        error?: string;
+      };
       if (!res.ok) {
-        if (res.status >= 500) check(true);
-        setNotice(`Erro: ${data.error || 'Falha ao enviar resposta'}`);
+        const doubt = res.status >= 500 && !data.notSent;
+        setNotice(
+          doubt ? 'O envio não foi confirmado.' : data.error || 'Não foi possível enviar a resposta.',
+        );
+        if (doubt) await reloadDetail();
         return;
       }
-      if (data.message) {
-        setMessages((prev) => [...prev, data.message!]);
-      }
+      const sent = data.message;
+      if (sent) setMessages((prev) => [...prev.filter((m) => m.id !== sent.id), sent]);
       if (data.simulated) {
         setNotice('Simulação concluída. Nenhum e-mail foi enviado.');
         return;
       }
+      drafts.delete(activeId);
+      requestKey.current = crypto.randomUUID();
       setReplyText('');
       setBrief(undefined);
       clearRecovery();
-      setNotice('Resposta enviada.');
+      setNotice(data.repeated ? 'Esta resposta já tinha saído.' : 'Resposta enviada.');
       await loadThreads();
     } catch {
-      check(true);
-      setNotice('Conexão interrompida. Confira o histórico antes de repetir.');
+      setNotice('Conexão interrompida. Se tentar de novo, a mesma resposta não sai duas vezes.');
+      await reloadDetail();
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function reloadDetail() {
+    const fresh = await fetch(`/api/unibox/${activeId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null);
+    if (!fresh) return;
+    setDetail(fresh.thread);
+    setMessages(fresh.messages);
+  }
+
+  /** A person looked at the sent folder. */
+  async function settleReply(delivered: boolean) {
+    setSending(true);
+    try {
+      const res = await fetch(`/api/unibox/${activeId}/reply`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delivered }),
+      });
+      const data = (await res.json()) as { text?: string | null; error?: string };
+      if (!res.ok) {
+        setNotice(data.error || 'Não foi possível registrar.');
+        return;
+      }
+      requestKey.current = crypto.randomUUID();
+      if (delivered) {
+        drafts.delete(activeId);
+        setReplyText('');
+        clearRecovery();
+        await loadThreads();
+      } else if (data.text) {
+        edited.current = true;
+        setReplyText((t) => (t.trim() ? t : data.text!));
+      }
+      setNotice(delivered ? 'Resposta registrada na conversa.' : 'Certo. Você pode enviar de novo.');
+      await reloadDetail();
+    } catch {
+      setNotice('Falha de conexão. Tente novamente.');
     } finally {
       setSending(false);
     }
@@ -197,6 +259,8 @@ export function Conversation({
 
   async function handleGenerateDraft() {
     if (!activeId) return;
+    if (edited.current && replyText.trim() && !confirm('Trocar o que você escreveu pelo rascunho da IA?'))
+      return;
     setDrafting(true);
     try {
       const res = await fetch(`/api/unibox/${activeId}/draft`, {
@@ -236,7 +300,12 @@ export function Conversation({
       const res = await fetch(`/api/unibox/${activeId}/classify`, { method: 'POST' });
       const data = (await res.json()) as {
         triage?: { category: string; summary: string };
+        error?: string;
       };
+      if (!res.ok) {
+        setNotice(data.error || 'Não foi possível classificar a conversa.');
+        return;
+      }
       if (data.triage) {
         setDetail((prev) =>
           prev ? { ...prev, ai_category: data.triage!.category, ai_summary: data.triage!.summary } : prev,
@@ -247,8 +316,7 @@ export function Conversation({
         }
         setNotice('Conversa classificada de novo.');
         await loadThreads();
-        const fresh = await fetch(`/api/unibox/${activeId}`).then((r) => r.json());
-        setDetail(fresh.thread);
+        await reloadDetail();
       }
     } catch {
       setNotice('Falha de conexão. Tente novamente.');
@@ -263,39 +331,36 @@ export function Conversation({
       setNotice('Vincule a conversa a um cliente antes de bloquear o contato.');
       return;
     }
+    // The last message may have come from a colleague of the contact.
+    const addresses = [...new Set([detail.contact_email.toLowerCase(), detail.reply_to])];
     if (
       !window.confirm(
         'Descadastrar ' +
-          detail.contact_email +
+          addresses.join(' e ') +
           ' de ' +
           detail.client_name +
           ' e arquivar esta conversa?',
       )
     )
       return;
-    const blocked = await fetch('/api/leads/suppression', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email: detail.contact_email,
-        clientId: detail.client_id,
-        reason: 'unsubscribe',
-      }),
-    });
-    if (!blocked.ok) {
+    try {
+      for (const email of addresses)
+        await send('/api/leads/suppression', 'POST', {
+          email,
+          clientId: detail.client_id,
+          reason: 'unsubscribe',
+        });
+    } catch {
       setNotice('Não foi possível bloquear o contato.');
       return;
     }
-    const saved = await fetch(`/api/unibox/${detail.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ aiCategory: 'unsubscribe', status: 'archived' }),
-    });
-    if (!saved.ok) {
+    try {
+      await send(`/api/unibox/${detail.id}`, 'PATCH', { aiCategory: 'unsubscribe', status: 'archived' });
+    } catch {
       setNotice('Contato bloqueado. Falha ao arquivar a conversa.');
       return;
     }
-    setNotice(`${detail.contact_email} adicionado à lista de supressão e arquivado.`);
+    drafts.delete(activeId);
     close();
     await loadThreads();
   }
@@ -303,12 +368,9 @@ export function Conversation({
   async function handleArchive() {
     if (!detail) return;
     const archived = detail.status === 'archived';
-    const saved = await fetch(`/api/unibox/${detail.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: archived ? 'open' : 'archived' }),
-    });
-    if (!saved.ok) {
+    try {
+      await send(`/api/unibox/${detail.id}`, 'PATCH', { status: archived ? 'open' : 'archived' });
+    } catch {
       setNotice('Não foi possível mover a conversa.');
       return;
     }
@@ -474,6 +536,43 @@ export function Conversation({
             A resposta vai para <strong>{detail.reply_to}</strong>, quem escreveu por último.
           </p>
         )}
+        {detail.pending_reply && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 bg-warning/10 px-3 py-2 text-xs text-copy">
+            <span>
+              Uma resposta{detail.pending_reply.to ? ' para ' + detail.pending_reply.to : ''} ficou sem
+              confirmação às{' '}
+              {new Date(detail.pending_reply.at).toLocaleTimeString('pt-BR', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+              . Olhe a pasta Enviados de {detail.mailbox_email}.
+            </span>
+            {detail.pending_reply.settled ? (
+              <>
+                <button
+                  type="button"
+                  className="font-semibold text-accent"
+                  disabled={sending}
+                  onClick={() => settleReply(true)}
+                >
+                  Ela saiu
+                </button>
+                <button
+                  type="button"
+                  className="font-semibold text-accent"
+                  disabled={sending}
+                  onClick={() => settleReply(false)}
+                >
+                  Não saiu
+                </button>
+              </>
+            ) : (
+              <button type="button" className="font-semibold text-accent" onClick={reloadDetail}>
+                Verificar de novo
+              </button>
+            )}
+          </div>
+        )}
         {notice && (
           <div role="status" className="bg-soft px-3 py-2 text-xs font-medium text-copy">
             {notice}
@@ -485,6 +584,8 @@ export function Conversation({
           value={replyText}
           onChange={(e) => {
             edited.current = true;
+            drafts.set(activeId, e.target.value);
+            if (!e.target.value.trim()) drafts.delete(activeId);
             setReplyText(e.target.value);
           }}
           placeholder="Escreva sua resposta…"
@@ -500,26 +601,15 @@ export function Conversation({
             <Wand2 className="h-3.5 w-3.5" />
             {drafting ? 'Gerando rascunho...' : 'Rascunho com IA'}
           </button>
-          {uncertain && (
-            <button
-              type="button"
-              className="text-sm underline"
-              onClick={() => {
-                if (confirm('Conferiu a caixa de enviados e verificou que a resposta não saiu?'))
-                  check(false);
-              }}
-            >
-              Conferir tentativa
-            </button>
-          )}
           <button
             type="submit"
             disabled={
-              uncertain ||
+              Boolean(detail.pending_reply) ||
               sending ||
               detail.mailbox_archived ||
               !replyText.trim() ||
-              ['bounce', 'unsubscribe', 'not_interested'].includes(detail.ai_category)
+              ['bounce', 'unsubscribe'].includes(detail.ai_category) ||
+              (detail.ai_category === 'not_interested' && !recovery?.key.startsWith('c:'))
             }
             className="btn disabled:opacity-60"
           >

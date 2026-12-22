@@ -31,7 +31,12 @@ export async function GET(req: Request) {
        order by c.created_at desc`,
       [session.organizationId],
     );
-    return Response.json({ clients: res.rows });
+    // Whoever has the address of the webhook can post to it. The payer is a billing matter.
+    const clients =
+      session.role === 'member'
+        ? res.rows.map(({ alert_webhook_url: _url, payer_overroi_sub: _payer, ...client }) => client)
+        : res.rows;
+    return Response.json({ clients });
   } catch (err) {
     return handleApiError(err);
   }

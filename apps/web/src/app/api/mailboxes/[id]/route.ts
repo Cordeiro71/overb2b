@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { archiveMailbox, decryptJson, encryptJson, query, type MailboxCredentials } from '@overb2b/core';
 import { handleApiError, HttpError, requireAdmin } from '@/lib/auth';
-import { MANAGED, warmupMode } from '@/lib/mailboxes';
+import { MANAGED, securePorts, warmupMode } from '@/lib/mailboxes';
 import { assertPublicMailHost } from '@/lib/mail-host';
 import { testSmtpCredentials } from '@/lib/smtp-direct';
 
@@ -32,6 +32,14 @@ const updateMailboxSchema = z.object({
     .optional(),
 });
 type Context = { params: Promise<{ id: string }> };
+/** The key that protects the passwords may have changed. Typing the access again solves it. */
+function readable(sealed: string): MailboxCredentials | null {
+  try {
+    return decryptJson<MailboxCredentials>(sealed);
+  } catch {
+    return null;
+  }
+}
 const missing = () => Response.json({ error: 'Caixa não encontrada.' }, { status: 404 });
 
 export async function GET(_req: Request, context: Context) {
@@ -44,7 +52,16 @@ export async function GET(_req: Request, context: Context) {
     );
     if (!rows[0]) return missing();
     if (rows[0].managed) return Response.json({ connection: null });
-    const { password, ...connection } = decryptJson<MailboxCredentials>(rows[0].credentials_enc);
+    const { password, ...connection } = readable(rows[0].credentials_enc) ?? {
+      smtpHost: '',
+      smtpPort: 587,
+      smtpSecure: false,
+      imapHost: '',
+      imapPort: 993,
+      imapSecure: true,
+      username: '',
+      password: '',
+    };
     return Response.json(
       { connection, hasPassword: Boolean(password) },
       { headers: { 'Cache-Control': 'no-store' } },
@@ -85,12 +102,21 @@ export async function PATCH(req: Request, context: Context) {
     let credentials: string | null = null;
     let connection: { ok: boolean; error?: string } | null = null;
     if (body.credentials) {
-      const current = decryptJson<MailboxCredentials>(found.rows[0].credentials_enc);
+      const current = readable(found.rows[0].credentials_enc);
       const { password, ...fields } = body.credentials;
-      const next = { ...current, ...fields, password: password || current.password };
+      // The stored password only goes to the servers it was typed for.
+      const moved = (['smtpHost', 'imapHost', 'username'] as const).some(
+        (k) => fields[k] !== undefined && fields[k] !== current?.[k],
+      );
+      if (!password && (!current?.password || moved))
+        throw new HttpError('Digite a senha da caixa para trocar o servidor ou o usuário.');
+      const next = securePorts({ ...current, ...fields, password: password || current!.password } as MailboxCredentials);
+      if (!next.smtpHost || !next.imapHost || !next.username || !next.smtpPort || !next.imapPort)
+        throw new HttpError('Preencha o servidor, a porta e o usuário.');
       await assertPublicMailHost(next.smtpHost, next.imapHost);
       connection = await testSmtpCredentials(next);
-      credentials = encryptJson(next);
+      // An access that does not work never replaces the one in use.
+      if (connection.ok) credentials = encryptJson(next);
     }
 
     const res = await query(
@@ -99,11 +125,17 @@ export async function PATCH(req: Request, context: Context) {
            display_name = coalesce($5, display_name),
            daily_limit = coalesce($6, daily_limit),
            status = case
-             when $7::text is not null then $7
+             when $7='disabled' then 'disabled'
+             -- Back to what it was doing. Pausing is not a way to skip the warmup or the bounce lock.
+             when $7='ready' and status='disabled' then coalesce(resume_status,
+               case when not warmup_enabled or sent_total>0 or warmup_started_at<=now()-interval '14 days' then 'ready' else 'warming' end)
+             when $7='ready' then 'ready'
              -- A corrected password returns the mailbox to where it was in the warmup.
              when status='error' and $12::boolean then
                case when sent_total>0 or warmup_started_at<=now()-interval '14 days' then 'ready' else 'warming' end
              else status end,
+           resume_status = case when $7='disabled' and status<>'disabled' then status
+             when $7='ready' then null else resume_status end,
            -- A reactivation is judged by what happens from now on.
            bounce_base_sent = case when status='paused_bounce' and $7='ready' then sent_total else bounce_base_sent end,
            bounce_base_bounced = case when status='paused_bounce' and $7='ready' then bounced_total else bounce_base_bounced end,
@@ -113,7 +145,9 @@ export async function PATCH(req: Request, context: Context) {
            warmup_daily_target = coalesce($10, warmup_daily_target),
            is_seed_pool = coalesce($11, is_seed_pool),
            credentials_enc = coalesce($13, credentials_enc),
-           last_error = case when $12::boolean or $7='ready' then null when $14::text is not null then $14 else last_error end,
+           last_error = case when $12::boolean or $7='ready' and status<>'disabled' then null
+             when $14::text is not null and status='error' then $14 else last_error end,
+           send_retry_at = case when $12::boolean or $7='ready' then null else send_retry_at end,
            updated_at = now()
        where id = $1 and organization_id = $2
        returning id, email, status, daily_limit, warmup_enabled, warmup_mode, warmup_daily_target, is_seed_pool`,

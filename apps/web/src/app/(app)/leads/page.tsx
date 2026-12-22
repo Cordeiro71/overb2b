@@ -47,6 +47,12 @@ const leadLabels: Record<string, string> = {
 };
 
 export default function LeadsPage() {
+  const { selectedClientId } = useClientScope();
+  // Totals and blocks of one client never stay on the screen of another.
+  return <Leads key={selectedClientId} />;
+}
+
+function Leads() {
   const { clients, selectedClientId, canManage } = useClientScope();
   const [search, setSearch] = useState('');
   const term = useSettled(search.trim());
@@ -80,9 +86,18 @@ export default function LeadsPage() {
   const [banner, setBanner] = useState<string | null>(null);
 
   const [suppEmail, setSuppEmail] = useState('');
-  const [suppItems, setSuppItems] = useState<
-    Array<{ id: string; email: string; client_name: string | null; reason: string; created_at: string }>
-  >([]);
+  const blocks = useData<{
+    items: Array<{
+      id: string;
+      email: string;
+      client_name: string | null;
+      reason: string;
+      created_at: string;
+    }>;
+  }>(
+    suppOpen ? '/api/leads/suppression' + (selectedClientId ? '?clientId=' + selectedClientId : '') : '',
+  );
+  const suppItems = blocks.data?.items || [];
 
   async function handleValidatePending() {
     if (
@@ -128,15 +143,6 @@ export default function LeadsPage() {
     }
   }
 
-  async function openSuppression() {
-    setSuppOpen(true);
-    const res = await fetch(
-      '/api/leads/suppression' + (selectedClientId ? '?clientId=' + selectedClientId : ''),
-    );
-    const data = (await res.json()) as { items: typeof suppItems };
-    setSuppItems(data.items || []);
-  }
-
   async function addSuppression(e: React.FormEvent) {
     e.preventDefault();
     try {
@@ -150,7 +156,7 @@ export default function LeadsPage() {
       return;
     }
     setSuppEmail('');
-    await openSuppression();
+    await blocks.reload();
     await load();
   }
 
@@ -161,7 +167,7 @@ export default function LeadsPage() {
           <h1 className="page-title">Empresas</h1>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <button onClick={openSuppression} className="btn secondary">
+          <button onClick={() => setSuppOpen(true)} className="btn secondary">
             <Ban className="h-4 w-4 text-danger" />
             Bloqueios
           </button>
@@ -374,8 +380,21 @@ export default function LeadsPage() {
             Bloquear
           </button>
         </form>
+        {suppItems.length >= 200 && (
+          <p className="mb-2 text-xs text-muted">Mostrando os 200 bloqueios mais recentes.</p>
+        )}
         <div className="max-h-72 divide-y divide-line overflow-y-auto border border-line">
-          {suppItems.length === 0 ? (
+          {!blocks.data ? (
+            <p className="p-6 text-center text-xs text-muted">
+              {blocks.error ? (
+                <button className="text-danger" onClick={blocks.reload}>
+                  {blocks.error}
+                </button>
+              ) : (
+                'Carregando bloqueios…'
+              )}
+            </p>
+          ) : suppItems.length === 0 ? (
             <p className="p-6 text-center text-xs text-muted">Nenhum endereço bloqueado.</p>
           ) : (
             suppItems.map((item) => (

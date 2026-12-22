@@ -10,7 +10,7 @@ import {
   query,
   withTransaction,
 } from '@overb2b/core';
-import { ensureDbReady, getSession, getVerifiedSession, setSessionCookie } from '@/lib/auth';
+import { ensureDbReady, getVerifiedSession, setSessionCookie } from '@/lib/auth';
 import {
   getOidcSealingKey,
   getOverRoiOidcClient,
@@ -63,7 +63,8 @@ export async function GET(req: Request) {
 
   try {
     const transaction = await openTransaction(sealedTx, getOidcSealingKey());
-    const currentSession = await getSession();
+    // A revoked session left in the browser must not block another person.
+    const currentSession = await getVerifiedSession();
     const callbackUrl = new URL(req.url);
 
     const result = await oidc.completeLogin({
@@ -104,10 +105,11 @@ export async function GET(req: Request) {
            where id = $1`,
           [verified.userId, identity.sub, identity.issuer],
         );
+        await tx.query('delete from account_links where user_id = $1 and used_at is null', [verified.userId]);
         if (verified.role === 'owner') {
           await tx.query(
             `update organizations
-             set owner_overroi_sub = coalesce(owner_overroi_sub, $2), updated_at = now()
+             set owner_overroi_sub = coalesce(owner_overroi_sub, $2), plan_checked_at = null, updated_at = now()
              where id = $1`,
             [verified.organizationId, identity.sub],
           );
@@ -200,10 +202,11 @@ export async function GET(req: Request) {
             [candidate.id, identity.sub, identity.issuer, unproven],
           );
           candidate.session_version = linked.rows[0].session_version;
+          await tx.query('delete from account_links where user_id = $1 and used_at is null', [candidate.id]);
           if (candidate.role === 'owner') {
             await tx.query(
               `update organizations
-               set owner_overroi_sub = coalesce(owner_overroi_sub, $2), updated_at = now()
+               set owner_overroi_sub = coalesce(owner_overroi_sub, $2), plan_checked_at = null, updated_at = now()
                where id = $1`,
               [candidate.organization_id, identity.sub],
             );

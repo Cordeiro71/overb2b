@@ -1,5 +1,5 @@
 import { analyzeInboundEmail } from '../email/bounce.js';
-import { isOptOut, ownText } from '../recovery/signals.js';
+import { isOptOut, isRefusal, offersTime, ownText } from '../recovery/signals.js';
 import {
   runRoutedAiCompletion,
   type AiCallContext,
@@ -61,7 +61,7 @@ function parseJsonLoose<T>(raw: string): T | null {
 
 // The Unibox does not have calendar availability, even when the provider returns a polished draft.
 export function withoutUnverifiedTime(text: string): string {
-  return /\b(?:[01]?\d|2[0-3])(?:h(?:[0-5]\d)?|:[0-5]\d|\s*(?:horas|am|pm))\b/i.test(text)
+  return offersTime(text)
     ? 'Obrigado pelo retorno! Qual dia e horário funcionam melhor para você?'
     : text;
 }
@@ -103,9 +103,8 @@ export function heuristicTriage(subject: string, bodyText: string, fromEmail: st
   }
 
   if (
-    /(não temos interesse|nao temos interesse|sem interesse|não precisamos|nao precisamos|no thanks|not interested|já temos fornecedor|ja temos fornecedor)/i.test(
-      text,
-    )
+    isRefusal(own) ||
+    /(?<!ainda não )(?<!ainda nao )(?:j[aá] temos fornecedor|already have a (?:vendor|supplier))/i.test(text)
   ) {
     return {
       category: 'not_interested',
@@ -117,7 +116,7 @@ export function heuristicTriage(subject: string, bodyText: string, fromEmail: st
   }
 
   if (
-    /(vamos conversar|pode ligar|marcar uma call|agendar|reunião|reuniao|tenho interesse|interessado|schedule|let's talk|sounds good|quais horários|quais horarios|me chama no whatsapp)/i.test(
+    /(vamos conversar|me liga|pode ligar|marcar uma call|agendar|reunião|reuniao|tenho interesse|interessado|schedule|let's talk|sounds good|quais horários|quais horarios|me chama no whatsapp)/i.test(
       text,
     )
   ) {
@@ -223,17 +222,19 @@ export async function triageInboundEmail(input: {
     const parsed = parseJsonLoose<{
       category?: string;
       confidence?: number;
-      summary?: string;
-      suggestedReply?: string;
+      summary?: unknown;
+      suggestedReply?: unknown;
     }>(routed.text);
+    // The model may answer with a list or an object where a text was asked.
+    const text = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
     if (parsed && parsed.category && VALID_CATEGORIES.has(parsed.category as AiTriageCategory)) {
       return {
         category: parsed.category as AiTriageCategory,
         confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0.82)),
-        summary: (parsed.summary || 'Classificado via roteamento de IA OverRoi ID').slice(0, 220),
-        suggestedReply: parsed.suggestedReply?.trim() && ['interested','info_requested'].includes(parsed.category)
-          ? withoutUnverifiedTime(parsed.suggestedReply.trim()) : null,
+        summary: (text(parsed.summary) || 'Classificado via roteamento de IA OverRoi ID').slice(0, 220),
+        suggestedReply: text(parsed.suggestedReply) && ['interested','info_requested'].includes(parsed.category)
+          ? withoutUnverifiedTime(text(parsed.suggestedReply)) : null,
         engine: routed.engine,
         model: routed.model,
         provider: routed.provider,

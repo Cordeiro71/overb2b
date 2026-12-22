@@ -7,11 +7,11 @@ import {
   type MailboxCredentials,
 } from '@overb2b/core';
 import { sendPlainTextEmail } from './smtp-sender.js';
+import { stopping } from './stop.js';
 
 /**
- * Built-in Native Peer Warmup Engine (Cross-Domain / Cross-Tenant SaaS Pool)
- * Automatically pairs mailboxes from DIFFERENT domains (never self-sending) to build natural
- * engagement curves with ramp-up limits, natural Portuguese B2B dialogue variations, and spam rescue.
+ * Built-in warmup. Pairs mailboxes of the same organization (and the dedicated seed accounts), different
+ * domains first, with ramp-up limits, natural Portuguese dialogue variations and spam rescue.
  */
 
 const WARMUP_SUBJECTS = [
@@ -45,6 +45,7 @@ interface WarmupMailbox {
   warmup_daily_target: number;
   warmup_ramp_per_day: number;
   warmup_sent_today: number;
+  is_seed_pool: boolean;
 }
 
 export function computeRampTarget(
@@ -62,7 +63,8 @@ export function computeRampTarget(
 export async function nativePool() {
   const res = await query<WarmupMailbox>(
     `select m.id, m.organization_id, m.email, m.domain, m.display_name, m.credentials_enc,
-            m.warmup_started_at, m.warmup_daily_target, m.warmup_ramp_per_day, m.warmup_sent_today
+            m.warmup_started_at, m.warmup_daily_target, m.warmup_ramp_per_day, m.warmup_sent_today,
+            m.is_seed_pool
      from mailboxes m
      join organizations o on o.id = m.organization_id
      where m.warmup_enabled = true
@@ -118,6 +120,9 @@ export async function sendWarmupReplies(limit = 6): Promise<number> {
        and m.warmup_enabled and m.warmup_mode='native' and m.archived_at is null and s.archived_at is null
        and m.status in ('warming','ready','active') and o.warmup_strategy<>'external_only'
        and coalesce(o.overroi_account_status,'active')<>'blocked'
+       -- A mailbox at its limit for today must not hold the answers of the others.
+       and m.warmup_sent_today < least(m.warmup_daily_target,
+         (floor(extract(epoch from now()-m.warmup_started_at)/86400)+1)*greatest(1,m.warmup_ramp_per_day))
      order by w.reply_due_at limit $1`,
     [limit],
   );
@@ -169,7 +174,7 @@ export async function runWarmupTick(maxPairsPerTick = 8): Promise<number> {
   let sentPairs = 0;
 
   for (const sender of pool) {
-    if (sentPairs >= maxPairsPerTick) break;
+    if (sentPairs >= maxPairsPerTick || stopping.now) break;
 
     const todayCap = computeRampTarget(
       sender.warmup_started_at,
@@ -178,20 +183,13 @@ export async function runWarmupTick(maxPairsPerTick = 8): Promise<number> {
     );
     if (sender.warmup_sent_today >= todayCap) continue;
 
-    // Prefer cross-domain and cross-organization recipients to avoid closed-loop clusters
-    const crossOrgPeers = pool.filter(
-      (p) =>
-        p.id !== sender.id && p.domain !== sender.domain && p.organization_id !== sender.organization_id,
+    // The screen promises "only between your own mailboxes". The dedicated seed accounts are the exception.
+    const peers = pool.filter(
+      (p) => p.id !== sender.id && (p.organization_id === sender.organization_id || p.is_seed_pool),
     );
-    const crossDomainPeers = pool.filter((p) => p.id !== sender.id && p.domain !== sender.domain);
-    const fallbackPeers = pool.filter((p) => p.id !== sender.id);
-
-    const candidates =
-      crossOrgPeers.length > 0
-        ? crossOrgPeers
-        : crossDomainPeers.length > 0
-          ? crossDomainPeers
-          : fallbackPeers;
+    // Another domain is a better signal than the same one.
+    const otherDomains = peers.filter((p) => p.domain !== sender.domain);
+    const candidates = otherDomains.length > 0 ? otherDomains : peers;
 
     if (candidates.length === 0) continue;
     const recipient = candidates[Math.floor(Math.random() * candidates.length)];

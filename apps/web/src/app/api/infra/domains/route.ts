@@ -1,16 +1,24 @@
 import { z } from 'zod';
-import { resolveMx } from 'node:dns/promises';
 import {
   inboxKitCloudflare,
   inboxKitNameservers,
   inboxKitRegister,
   inboxKitSearch,
+  lookupMxProvider,
   query,
   SupplierError,
 } from '@overb2b/core';
 import { handleApiError, HttpError, requireAdmin } from '@/lib/auth';
-import { domainName, dropDomain, MAX_DOMAIN_PRICE, reserveDomain, supplier } from '@/lib/infra';
-import { countDomains, requireRoom } from '@/lib/plan';
+import {
+  abandonDomain,
+  domainName,
+  dropDomain,
+  MAX_DOMAIN_PRICE,
+  refuseForeignDomain,
+  reserveDomain,
+  supplier,
+} from '@/lib/infra';
+import { countDomains, requireRoom, withOrganizationLock } from '@/lib/plan';
 
 const id = z.string().regex(/^[1-9]\d{0,17}$/);
 const text = (max: number) => z.string().trim().min(2).max(max);
@@ -83,12 +91,15 @@ export async function POST(req: Request) {
 
     const name = domainName(d.name);
     if (d.mode === 'nameservers') {
-      const mx = await resolveMx(name).catch(() => []);
-      if (mx.some((r) => r.exchange) && !d.replaceMail)
+      const mx = await lookupMxProvider(name);
+      if (mx.failed && !d.replaceMail)
+        throw new HttpError('O DNS não respondeu. Tente de novo em instantes.', 503);
+      if (mx.mxHost && !d.replaceMail)
         return Response.json({ error: IN_USE, needsConfirmation: true }, { status: 409 });
+      await refuseForeignDomain(org, name);
       const row = await reserveDomain(org, session.userId, name, 'nameservers');
       const result = await inboxKitNameservers(access, name).catch(async (e) => {
-        await dropDomain(row);
+        await abandonDomain(row, e);
         return offline(e, 'Não foi possível preparar este domínio. Confira o endereço e tente de novo.');
       });
       await query(
@@ -99,9 +110,10 @@ export async function POST(req: Request) {
     }
 
     if (d.mode === 'cloudflare') {
+      await refuseForeignDomain(org, name);
       const row = await reserveDomain(org, session.userId, name, 'cloudflare');
       const result = await inboxKitCloudflare(access, name, d.token).catch(async (e) => {
-        await dropDomain(row);
+        await abandonDomain(row, e);
         return offline(
           e,
           'A Cloudflare recusou o acesso. Confira o token e se o domínio está nessa conta.',
@@ -127,7 +139,11 @@ export async function POST(req: Request) {
     )?.find((x) => x.name === name);
     if (!offer || offer.price === null || offer.price > MAX_DOMAIN_PRICE)
       throw new HttpError('Este domínio não está mais disponível. Escolha outro.', 409);
-    const row = await reserveDomain(org, session.userId, name, 'bought');
+    // Counted again with the lock, so two purchases at once never pass the limit.
+    const row = await withOrganizationLock(org, async () => {
+      await requireRoom(org, 'domains', () => countDomains(org));
+      return reserveDomain(org, session.userId, name, 'bought');
+    });
     try {
       const uid = await inboxKitRegister(access, name, d.contact);
       await query('update mail_domains set supplier_uid=$2 where id=$1', [row, uid]);

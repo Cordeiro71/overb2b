@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { assertSafeWebhookUrl, query, SsrfBlockedError, withTransaction } from '@overb2b/core';
+import { assertSafeWebhookUrl, query, SsrfBlockedError } from '@overb2b/core';
 import { handleApiError, requireAdmin } from '@/lib/auth';
+import { removeClient } from '@/lib/clients';
 
 const updateClientSchema = z.object({
   name: z.string().min(2).optional(),
@@ -74,24 +75,7 @@ export async function DELETE(
   try {
     const session = await requireAdmin();
     const { id } = await context.params;
-    // Contacts, campaigns and conversations hang from the client. Only an empty one is really deleted.
-    const outcome = await withTransaction(async (tx) => {
-      const found = await tx.query(
-        `select exists(select 1 from leads where client_id=c.id) or exists(select 1 from threads where client_id=c.id)
-           or exists(select 1 from campaigns where client_id=c.id) or exists(select 1 from mailboxes where client_id=c.id) used
-         from clients c where id=$1 and organization_id=$2 for update`,
-        [id, session.organizationId],
-      );
-      if (!found.rowCount) return null;
-      if (!found.rows[0].used) {
-        await tx.query('delete from clients where id=$1', [id]);
-        return { deleted: true };
-      }
-      await tx.query("update clients set status='archived',updated_at=now() where id=$1", [id]);
-      await tx.query("update campaigns set status='paused',updated_at=now() where client_id=$1 and status='active'", [id]);
-      await tx.query("update automations set status='paused',updated_at=now() where client_id=$1 and status='active'", [id]);
-      return { archived: true };
-    });
+    const outcome = await removeClient(session.organizationId, id);
     return outcome
       ? Response.json(outcome)
       : Response.json({ error: 'Cliente não encontrado.' }, { status: 404 });

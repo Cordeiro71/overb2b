@@ -6,17 +6,17 @@ const createLeadSchema = z.object({
   clientId: z.string().min(1),
   email: z.string().email(),
   createOnly: z.boolean().optional(),
-  firstName: z.string().optional().nullable(),
-  lastName: z.string().optional().nullable(),
+  firstName: z.string().max(120).optional().nullable(),
+  lastName: z.string().max(120).optional().nullable(),
   companyId: z
     .string()
     .regex(/^\d{1,18}$/)
     .optional(),
   cnpj: z.string().max(20).optional(),
-  company: z.string().optional().nullable(),
-  roleTitle: z.string().optional().nullable(),
-  website: z.string().optional().nullable(),
-  phone: z.string().optional().nullable(),
+  company: z.string().max(200).optional().nullable(),
+  roleTitle: z.string().max(200).optional().nullable(),
+  website: z.string().max(300).optional().nullable(),
+  phone: z.string().max(40).optional().nullable(),
 });
 
 export async function GET(req: Request) {
@@ -37,7 +37,9 @@ export async function GET(req: Request) {
       params.push(clientId);
       clauses.push(`l.client_id = $${params.length}`);
     }
-    if (mxProvider) {
+    // The same rule of the counter: everything that is neither Google nor Microsoft.
+    if (mxProvider === 'other') clauses.push("coalesce(l.mx_provider,'') not in ('google','microsoft')");
+    else if (mxProvider) {
       params.push(mxProvider);
       clauses.push(`l.mx_provider = $${params.length}`);
     }
@@ -48,7 +50,7 @@ export async function GET(req: Request) {
     if (search) {
       params.push(`%${search.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`);
       clauses.push(
-        `(lower(l.email) like $${params.length} or lower(coalesce(l.first_name, '')) like $${params.length} or lower(coalesce(l.company, '')) like $${params.length})`,
+        `(lower(l.email) like $${params.length} or lower(concat_ws(' ', l.first_name, l.last_name)) like $${params.length} or lower(coalesce(l.company, '')) like $${params.length})`,
       );
     }
 
@@ -69,7 +71,7 @@ export async function GET(req: Request) {
          count(*)::int as total,
          count(*) filter (where mx_provider = 'google')::int as google_count,
          count(*) filter (where mx_provider = 'microsoft')::int as microsoft_count,
-         count(*) filter (where mx_provider not in ('google', 'microsoft'))::int as other_count,
+         count(*) filter (where coalesce(mx_provider,'') not in ('google', 'microsoft'))::int as other_count,
          count(*) filter (where validation_status = 'valid')::int as valid_count,
          count(*) filter (where validation_status = 'pending')::int as pending_count,
          count(*) filter (where validation_status = 'invalid')::int as invalid_count
@@ -121,8 +123,10 @@ export async function POST(req: Request) {
       !(await query('select 1 where cnpj_root_if_valid($1) is not null', [body.cnpj])).rowCount
     )
       return Response.json({ error: 'Informe o CNPJ completo com dígitos válidos.' }, { status: 400 });
-    const mx =
+    const answer =
       process.env.DRY_RUN_MODE === 'true' ? null : await lookupMxProvider(extractDomainFromEmail(email));
+    // Without an answer from the DNS, the contact stays pending. It is not invalid.
+    const mx = answer?.failed ? null : answer;
     const res = await query(
       `insert into leads (
          organization_id, client_id, email, first_name, last_name, company, role_title, website, phone,
@@ -130,7 +134,8 @@ export async function POST(req: Request) {
        ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, case when $13::text is null then null else now() end, $14, $15::jsonb)
        on conflict (organization_id, client_id, lower(email))
        do update set first_name=coalesce(excluded.first_name,leads.first_name),last_name=coalesce(excluded.last_name,leads.last_name),
-       company=coalesce(excluded.company,leads.company),mx_host=coalesce(excluded.mx_host,leads.mx_host),
+       company=coalesce(excluded.company,leads.company),role_title=coalesce(excluded.role_title,leads.role_title),
+       website=coalesce(excluded.website,leads.website),phone=coalesce(excluded.phone,leads.phone),mx_host=coalesce(excluded.mx_host,leads.mx_host),
        mx_provider=case when excluded.mx_host is null then leads.mx_provider else excluded.mx_provider end,updated_at=now()
        where not $16::boolean
        returning *`,

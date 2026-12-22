@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { getPool } from '../db/pool.js';
-import { inferReason, isRefusal, ownText, salesDay, type Reason } from './signals.js';
+import { inferReason, ownText, salesDay, type Reason } from './signals.js';
 
 type Candidate = {
   id: string;
@@ -79,10 +79,11 @@ export async function todayQueue(
      where t.organization_id=$1 and ($2::bigint is null or t.client_id=$2)
        and ($3::bigint is null or t.id=$3)
        and (k.id is not null or (not c.recovery_paused and t.status='open' and m.direction='inbound'
-          and m.sent_at between $4::timestamptz-interval '2160 hours' and $4))
+          and m.sent_at between $4::timestamptz-interval '400 days' and $4
+          and t.ai_category<>'not_interested'))
        and (t.lead_id is null or l.id is not null)
        and coalesce(l.status,'') not in ('bounced','unsubscribed')
-       and t.ai_category not in ('unsubscribe','bounce','not_interested')
+       and t.ai_category not in ('unsubscribe','bounce')
        and not exists (select 1 from suppression_list s where s.organization_id=t.organization_id
          and (s.client_id=t.client_id or s.client_id is null) and lower(s.email)=lower(t.contact_email))`,
     [org, client, threadId, now],
@@ -99,13 +100,14 @@ export async function todayQueue(
   const items = rows.flatMap((r) => {
     const manual = !!r.commitment_id;
     if (r.due_at && r.due_at > now) return [];
-    if (manual && isRefusal(r.body_text || '')) return [];
     const answered = !!(r.last_outbound && r.sent_at && r.last_outbound >= r.sent_at);
     if (!manual && (r.suppressed_signal || !r.sent_at)) return [];
     const signal = r.due_at
       ? { reason: 'commitment' as const, due: r.due_at }
       : inferReason(r.body_text || '', r.sent_at!, r.source ? '' : r.ai_category, r.auto_reply);
     if (!signal || salesDay(signal.due) > day) return [];
+    // A promise made long ago is shown on its date. Other old messages are not brought back.
+    if (!manual && Math.max(signal.due.getTime(), r.sent_at!.getTime()) < now.getTime() - 90 * 86400000) return [];
     if (!manual && answered && signal.reason !== 'return') return [];
     const review =
       !manual &&

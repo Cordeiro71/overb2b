@@ -1,6 +1,6 @@
 import { alreadyQualified, completeMeeting } from '@/lib/meetings';
 import { z } from 'zod';
-import { query, observe, todayQueue, withTransaction, extractDomainFromEmail } from '@overb2b/core';
+import { query, observe, todayQueue, withTransaction, blockAddress } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
 
 const id = z.string().regex(/^[1-9]\d{0,17}$/);
@@ -79,7 +79,7 @@ export async function POST(request: Request) {
         ).rowCount &&
         action !== 'block'
       )
-        return problem('Há um envio sem confirmação. Confira os enviados.', 409);
+        return problem('Há uma resposta sem confirmação. Abra a conversa e diga se ela saiu.', 409);
       const item = (await todayQueue(org, clientId, tx, threadId)).find((row) => row.key === key);
       if (!item || item.key !== key)
         return problem('Esta conversa mudou. Atualize a fila antes de continuar.', 409);
@@ -117,15 +117,14 @@ export async function POST(request: Request) {
           }
         }
         if (action === 'block') {
-          await tx.query(
-            `insert into suppression_list (organization_id,client_id,email,domain,reason)
-            values ($1,$2,$3,$4,'manual') on conflict do nothing`,
-            [org, clientId, item.email, extractDomainFromEmail(item.email)],
+          // Whoever wrote last may be a colleague of the contact, and the next reply would go to that address.
+          const last = await tx.query<{ email: string }>(
+            `select lower(from_email) email from messages where thread_id=$1 and direction='inbound' and not is_bounce
+             order by sent_at desc,id desc limit 1`,
+            [threadId],
           );
-          await tx.query(
-            "update leads set status='unsubscribed',updated_at=now() where organization_id=$1 and client_id=$2 and lower(email)=lower($3)",
-            [org, clientId, item.email],
-          );
+          for (const email of new Set([item.email.toLowerCase(), ...last.rows.map((r) => r.email)]))
+            await blockAddress(tx, org, clientId, email, false, 'manual');
         } else if (action === 'meeting' && outcome === 'scheduled') {
           if (manual)
             await tx.query("update commitments set status='done',updated_at=now() where id=$1", [

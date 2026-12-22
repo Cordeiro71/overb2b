@@ -3,7 +3,7 @@ import { NextResponse } from 'next/server';
 import { safeReturnPath } from '@overroi/id-sdk';
 import { sealTransaction } from '@overroi/id-sdk/oidc';
 import { getOverRoiConfig, hasOverRoiServerCredentials } from '@overb2b/core';
-import { getSession } from '@/lib/auth';
+import { getVerifiedSession } from '@/lib/auth';
 import {
   getOidcSealingKey,
   getOverRoiOidcClient,
@@ -23,14 +23,14 @@ export async function GET(req: Request) {
   }
 
   if (!hasOverRoiServerCredentials(cfg)) {
-    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', req.url), {
+    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', cfg.appUrl), {
       status: 303,
     });
   }
 
   const oidc = getOverRoiOidcClient();
   if (!oidc) {
-    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', req.url), {
+    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', cfg.appUrl), {
       status: 303,
     });
   }
@@ -42,7 +42,7 @@ export async function GET(req: Request) {
       blockedPrefixes: ['/login', '/register', '/api/auth'],
     });
 
-    const currentSession = await getSession();
+    const currentSession = await getVerifiedSession();
     const { url, transaction } = await oidc.beginLogin({
       localSub: currentSession?.overroiSub ?? null,
     });
@@ -73,7 +73,7 @@ export async function GET(req: Request) {
     return NextResponse.redirect(url, { status: 303 });
   } catch (err) {
     console.error('[OverRoi OIDC] Falha ao iniciar login:', err instanceof Error ? err.message : err);
-    return NextResponse.redirect(new URL('/login?overroi_error=unavailable', req.url), {
+    return NextResponse.redirect(new URL('/login?overroi_error=unavailable', cfg.appUrl), {
       status: 303,
     });
   }

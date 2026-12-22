@@ -251,4 +251,16 @@ export async function POST(request: Request, ctx: Context) {
     return fail('Não foi possível validar a conexão. Confira a autorização no OverRoi ID.', 409);
   }
 }
-export const GET = POST;
+/** The browser arrives here from OverRoi ID. A page of raw JSON would leave the person without a way back. */
+export async function GET(request: Request, ctx: Context) {
+  const { provider } = await ctx.params;
+  const back = (error: string) =>
+    Response.redirect(getOverRoiConfig().appUrl + '/preferences?connect_error=' + encodeURIComponent(error), 303);
+  try {
+    const answer = await handle(request, ctx);
+    if (answer.status < 400 || !Object.hasOwn(providers, provider)) return answer;
+    return back(answer.status === 503 ? 'indisponivel' : 'cliente');
+  } catch {
+    return back('autorizacao');
+  }
+}

@@ -3,11 +3,15 @@ import { generateColdEmailCopy } from '@overb2b/core';
 import { handleApiError, requireSession, resolveAiCallContext } from '@/lib/auth';
 
 const generateSchema = z.object({
-  offer: z.string().min(3, 'Descreva brevemente sua oferta'),
-  targetAudience: z.string().optional(),
+  offer: z.string().trim().min(3, 'Descreva brevemente sua oferta').max(2000, 'Resuma a oferta.'),
+  targetAudience: z.string().max(500, 'Resuma o público.').optional(),
   stepKind: z.enum(['opening', 'followup', 'breakup']).default('opening'),
   tone: z.enum(['consultivo', 'direto', 'executivo']).default('direto'),
-  clientId: z.string().uuid().optional().nullable(),
+  clientId: z
+    .string()
+    .regex(/^[1-9]\d{0,17}$/)
+    .optional()
+    .nullable(),
 });
 
 export async function POST(req: Request) {

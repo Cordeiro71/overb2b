@@ -2,6 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   analyzeInboundEmail,
+  appSecret,
+  findPrivateMailHost,
+  isOptOut,
+  isRefusal,
+  messageDate,
+  offersTime,
   assertSafeWebhookUrl,
   buildReplyHeaders,
   buildReplySubject,
@@ -392,5 +398,113 @@ test('a refused validator key says nothing about the address', async () => {
     assert.equal(await verifierCredits('millionverifier', 'x'), 250);
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+test('email copy resolves empty fallbacks, nested choices and data with special characters', () => {
+  const say = (body: string, vars: Record<string, string | null> = {}, randomFn = () => 0) =>
+    renderColdEmail('x', body, vars, { randomFn }).bodyText;
+  assert.equal(say('Oi {{first_name|}}, tudo bem?', {}), 'Oi , tudo bem?');
+  assert.equal(say('{{first_name|pessoal}}'), 'pessoal');
+  assert.equal(say('{Olá|{Oi|Bom dia}} Ana', {}, () => 0.9), 'Bom dia Ana');
+  assert.equal(say('Na {{company}} hoje', { company: 'Foo | Bar {SP|RJ}' }), 'Na Foo | Bar {SP|RJ} hoje');
+  assert.equal(say('{{{first_name}}|time}', { first_name: 'Ana' }), 'Ana');
+  assert.equal(say('{{primeiro_nome}} {{sobrenome}} {{telefone}}', { first_name: 'Ana', last_name: 'Sá', phone: '11' }), 'Ana Sá 11');
+  assert.equal(say('Veja <https://site.com> ou <ana@empresa.com><b>já</b>'), 'Veja <https://site.com> ou <ana@empresa.com>já');
+});
+
+test('CSV cells may hold line breaks, quotes and tabs', () => {
+  const quoted = parseLeadsCsv('sep=;\nemail;nome;obs\n"ana@a.com.br";"Ana ""Bia"" Sá";"linha 1\nlinha 2; fim"\nb@b.com.br;Zé;15" tela\n');
+  assert.equal(quoted.valid.length, 2);
+  assert.equal(quoted.valid[0].firstName, 'Ana');
+  assert.equal(quoted.valid[0].customVars.obs, 'linha 1\nlinha 2; fim');
+  assert.equal(quoted.valid[1].customVars.obs, '15" tela');
+  assert.equal(parseLeadsCsv('email\tnome\na@a.com.br\tAna').valid[0].firstName, 'Ana');
+  assert.equal(parseLeadsCsv('email,nome\n"a@a.com,b@b.com",Ana\n').valid.length, 0);
+});
+
+test('delays, policy blocks and full mailboxes never condemn an address', () => {
+  const report = (subject: string, bodyText: string, dsn = '') =>
+    analyzeInboundEmail({ fromEmail: 'mailer-daemon@googlemail.com', subject, bodyText, report: dsn, headers: {} });
+  const delay = report('Delivery Status Notification (Delay)', 'Gmail will retry for 47 more hours. ana@a.com.br');
+  assert.deepEqual([delay.reason, delay.isHardBounce], ['delayed', false]);
+  assert.equal(report('Undelivered Mail', 'texto', 'Action: delayed\nStatus: 4.4.1').reason, 'delayed');
+  assert.equal(report('Undelivered Mail', '550 5.7.1 blocked using Spamhaus').isHardBounce, false);
+  assert.equal(report('Failure', 'x', 'Final-Recipient: rfc822; a@a.com\nAction: failed\nStatus: 5.1.1').isHardBounce, true);
+  // Anyone can type this line. Only a real report counts in a live message.
+  assert.equal(
+    analyzeInboundEmail({
+      fromEmail: 'x@y.com', subject: 'Oi', headers: { 'content-type': 'text/plain' },
+      bodyText: 'Final-Recipient: rfc822; vitima@a.com\nStatus: 5.1.1',
+    }).isBounce,
+    false,
+  );
+});
+
+test('our quoted text and other people on holiday do not make an answer automatic', () => {
+  const ooo = (bodyText: string, subject = 'Re: Oi') =>
+    analyzeInboundEmail({ fromEmail: 'ana@a.com.br', subject, bodyText }).isOutOfOffice;
+  assert.equal(ooo('Me remova da lista\n\n> esta é uma resposta automática'), false);
+  assert.equal(ooo('Tenho interesse! O diretor está em férias, fale comigo'), false);
+  assert.equal(ooo('Estou de férias até dia 20'), true);
+  assert.equal(heuristicTriage('Re: Oi', 'Me remova da lista\n\n> resposta automática', 'a@a.com.br').category, 'unsubscribe');
+});
+
+test('opt-outs and refusals are found without losing people who are interested', () => {
+  for (const text of [
+    'me tire da lista', 'Me retire dessa lista', 'Por favor me exclua', 'favor excluir meu e-mail', 'quero sair da lista',
+    'cancele minha inscrição', 'favor remover da lista', 'Parem de me mandar email', 'SAIR', 'Remover.', 'Stop',
+    'Não me envie mais mensagens', 'não entre em contato', 'Não quero mais receber', 'Remova-me',
+    '> Oi Ana\n> Podemos falar?\n\nMe tire da lista',
+  ])
+    assert.equal(isOptOut(text), true, text);
+  for (const text of [
+    'Não mande a proposta para este e-mail, envie para compras@a.com.br', 'não envie hoje, me mande amanhã',
+    'Me tira uma dúvida?', 'Queremos parar de mandar planilhas', 'Cancelamos a assinatura do fornecedor atual',
+    'Não entre em contato com o João, fale comigo', 'Precisamos remover gargalos', 'Pode parar aqui na sexta?',
+  ])
+    assert.equal(isOptOut(text), false, text);
+  for (const text of [
+    'Não tenho agenda hoje, me liga na quinta', 'Ainda não temos fornecedor, pode enviar a proposta?',
+    'Não quero perder essa oportunidade, me manda o preço', 'Não precisamos de nota agora, pode enviar',
+  ])
+    assert.equal(isRefusal(text), false, text);
+  for (const text of ['Não tenho interesse', 'Não estou interessado', 'Não precisamos', 'Não quero, obrigado'])
+    assert.equal(isRefusal(text), true, text);
+  assert.equal(heuristicTriage('Re: Oi', 'Não tenho interesse', 'a@a.com.br').category, 'not_interested');
+  assert.equal(messageDate('Atendemos 24/7, me liga', new Date('2026-12-22T12:00:00Z')), null);
+  assert.equal(offersTime('Posso te ligar amanhã de manhã, combinado?'), true);
+  assert.equal(offersTime('Boa tarde, Ana! Qual dia funciona melhor para você?'), false);
+});
+
+test('SSRF guard sees IPv4 hidden in IPv6 and reserved ranges', async () => {
+  for (const ip of ['::ffff:7f00:1', '0:0:0:0:0:0:0:1', '::127.0.0.1', '64:ff9b::7f00:1', '198.18.0.1', 'fe80::1%eth0', '::'])
+    assert.equal(isBlockedIpAddress(ip), true, ip);
+  for (const ip of ['8.8.8.8', '2606:4700:4700::1111', '::ffff:8.8.8.8']) assert.equal(isBlockedIpAddress(ip), false, ip);
+  await assert.rejects(assertSafeWebhookUrl('https://[::ffff:169.254.169.254]/x'), SsrfBlockedError);
+  assert.equal(await findPrivateMailHost('10.0.0.5'), '10.0.0.5');
+  assert.equal(await findPrivateMailHost('postgres'), 'postgres');
+});
+
+test('a short sending window is never skipped and an unknown DNS answer proves nothing', async () => {
+  const cfg = {
+    minDelayMinutes: 1, maxDelayMinutes: 1, sendWindowStart: '09:05', sendWindowEnd: '09:20',
+    timezone: 'America/Sao_Paulo', sendDays: [2],
+  };
+  const next = computeNextFollowUpDate(new Date('2026-12-16T17:00:00Z'), 0, cfg, () => 0);
+  assert.equal(isInsideSendWindow(next, cfg), true);
+  assert.ok(next.getTime() < Date.parse('2026-12-23T00:00:00Z'));
+});
+
+test('production never signs sessions with the public example secret', () => {
+  const before = { env: process.env.NODE_ENV, secret: process.env.APP_SECRET };
+  Object.assign(process.env, { NODE_ENV: 'production', APP_SECRET: 'troque-por-um-segredo-forte-em-producao' });
+  try {
+    assert.notEqual(appSecret(), process.env.APP_SECRET);
+    assert.equal(appSecret(), appSecret());
+  } finally {
+    Object.assign(process.env, { NODE_ENV: before.env ?? 'test', APP_SECRET: before.secret ?? '' });
+    if (before.env === undefined) delete (process.env as Record<string, string | undefined>).NODE_ENV;
+    if (before.secret === undefined) delete process.env.APP_SECRET;
   }
 });

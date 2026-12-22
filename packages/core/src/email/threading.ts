@@ -52,3 +52,8 @@ export function buildReplyHeaders(thread: {
     references: chain,
   };
 }
+
+/** Postgres refuses the NUL character and half of an emoji cut in the middle. */
+export function storableText(text: string): string {
+  return text.replaceAll('\0', '').replace(/[\uD800-\uDFFF]/gu, '');
+}

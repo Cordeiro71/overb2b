@@ -13,12 +13,54 @@ export interface ParsedLeadRow {
   customVars: Record<string, string>;
 }
 
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// Separators and brackets could turn one address into two at the mail server.
+const EMAIL_REGEX = /^[^\s@,;:<>"()[\]\\]+@[^\s@,;:<>"()[\]\\]+\.[^\s@,;:<>"()[\]\\]{2,}$/;
+export const isEmailAddress = (value: string) => value.length <= 254 && EMAIL_REGEX.test(value);
 
 function detectDelimiter(headerLine: string): string {
-  const commas = (headerLine.match(/,/g) || []).length;
-  const semicolons = (headerLine.match(/;/g) || []).length;
-  return semicolons > commas ? ';' : ',';
+  return [',', ';', '\t']
+    .map((d) => ({ d, n: headerLine.split(d).length }))
+    .reduce((best, x) => (x.n > best.n ? x : best)).d;
+}
+
+/** Splits the whole text, so a quoted cell may hold line breaks. Blank lines are dropped. */
+export function parseCsvRows(text: string, delimiter?: string): string[][] {
+  let source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\0/g, '');
+  // Excel writes its own separator hint in the first line.
+  const hint = source.match(/^\s*"?sep=(.)"?[^\n]*\n/i);
+  if (hint) source = source.slice(hint[0].length);
+  source = source.replace(/^\n+/, '');
+  const sep = delimiter ?? hint?.[1] ?? detectDelimiter(source.split('\n', 1)[0]);
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  const endRow = () => {
+    row.push(cell.trim());
+    if (row.some(Boolean)) rows.push(row);
+    row = [];
+    cell = '';
+  };
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (source[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else quoted = false;
+    } else if (ch === '"' && !cell.trim()) {
+      // A quote in the middle of a value, as in 15" monitor, is only a character.
+      cell = '';
+      quoted = true;
+    } else if (ch === sep) {
+      row.push(cell.trim());
+      cell = '';
+    } else if (ch === '\n') endRow();
+    else cell += ch;
+  }
+  endRow();
+  return rows;
 }
 
 export function splitCsvLine(line: string, delimiter: string): string[] {
@@ -60,25 +102,17 @@ export function parseLeadsCsv(csvText: string): {
   valid: ParsedLeadRow[];
   skipped: number;
 } {
-  const lines = csvText
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .split('\n')
-    .filter((l) => l.trim().length > 0);
-
-  if (lines.length < 2) {
+  const rows = parseCsvRows(csvText);
+  if (rows.length < 2) {
     return { valid: [], skipped: 0 };
   }
-
-  const delimiter = detectDelimiter(lines[0]);
-  const headers = splitCsvLine(lines[0], delimiter).map(normalizeHeader);
+  const headers = rows[0].map(normalizeHeader);
 
   const valid: ParsedLeadRow[] = [];
   let skipped = 0;
   const seen = new Set<string>();
 
-  for (let i = 1; i < lines.length; i += 1) {
-    const cols = splitCsvLine(lines[i], delimiter);
+  for (const cols of rows.slice(1)) {
     const record: Record<string, string> = {};
     headers.forEach((key, idx) => {
       if (key) record[key] = cols[idx] ?? '';
@@ -94,7 +128,7 @@ export function parseLeadsCsv(csvText: string): {
       .trim()
       .toLowerCase();
 
-    if (!EMAIL_REGEX.test(rawEmail) || seen.has(rawEmail)) {
+    if (!isEmailAddress(rawEmail) || seen.has(rawEmail)) {
       skipped += 1;
       continue;
     }

@@ -9,7 +9,7 @@ export const MANAGED =
 export const mailboxSchema = z.object({
   clientId: z.string().nullable().optional(),
   email: z.string().email('E-mail inválido'),
-  displayName: z.string().min(1, 'Informe o nome de exibição'),
+  displayName: z.string().trim().min(1, 'Informe o nome de exibição').max(120, 'Encurte o nome.'),
   provider: z.enum(['google', 'microsoft', 'smtp']).default('smtp'),
   smtpHost: z.string().min(2),
   smtpPort: z.coerce.number().int().min(1).max(65535).default(587),
@@ -36,11 +36,22 @@ export async function warmupMode(
   return wanted === 'external' && !(await platformKeys()).mailiveryApiKey ? 'native' : wanted;
 }
 
+/** These ports have a fixed kind of connection. The wrong one never answers. */
+export function securePorts<T extends { smtpPort: number; smtpSecure: boolean; imapPort: number; imapSecure: boolean }>(
+  c: T,
+): T {
+  return {
+    ...c,
+    smtpSecure: c.smtpPort === 465 || (![25, 587, 2525].includes(c.smtpPort) && c.smtpSecure),
+    imapSecure: c.imapPort === 993 || (c.imapPort !== 143 && c.imapSecure),
+  };
+}
+
 /** Connects a mailbox, or reconnects one that was removed. `managed` marks the ones delivered by the operator. */
 export async function connectMailbox(organizationId: string, body: MailboxInput, managed = false) {
   const email = body.email.trim().toLowerCase();
   await assertPublicMailHost(body.smtpHost, body.imapHost);
-  const credentials: MailboxCredentials = {
+  const credentials: MailboxCredentials = securePorts({
     smtpHost: body.smtpHost.trim(),
     smtpPort: body.smtpPort,
     smtpSecure: body.smtpSecure,
@@ -49,7 +60,7 @@ export async function connectMailbox(organizationId: string, body: MailboxInput,
     imapSecure: body.imapSecure,
     username: body.username.trim(),
     password: body.password,
-  };
+  });
   if (managed) {
     // Delivering again replaces the access. The history, the client and the warmup stay as they are.
     const { rows } = await query<{ id: string; email: string; status: string; dns_score: number }>(

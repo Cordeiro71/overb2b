@@ -43,7 +43,7 @@ export async function reserveDispatch(
        join mailboxes m on m.organization_id=l.organization_id and (m.client_id=l.client_id or m.client_id is null)
        where l.id=$1 and l.organization_id=$2 and l.client_id=$3 and l.company_id is not distinct from $4
          and l.email=$5 and coalesce(o.overroi_account_status,'active')<>'blocked' and o.plan_active
-         and m.id=$6 and m.status in ('ready','active') and m.sent_today<m.daily_limit`,
+         and m.id=$6 and m.status in ('ready','active') and m.archived_at is null and m.sent_today<m.daily_limit`,
       [leadId, organizationId, clientId, lead.company_id, email, mailboxId],
     );
     if (!ready.rowCount) return null;
@@ -79,8 +79,11 @@ export async function reserveDispatch(
        left join automation_runs ar on ar.id=d.run_id
        where (l.id=$1 or l.company_id=$2)
          and (d.sent_at is null or
-           (cl.status in ('queued','in_progress') and cl.id is distinct from $3) or
-           (ar.status in ('active','waiting') and ar.id is distinct from $4))
+           -- A closed campaign or an archived flow never writes again, so it holds nobody.
+           (cl.status in ('queued','in_progress') and cl.id is distinct from $3
+             and exists(select 1 from campaigns where id=cl.campaign_id and status<>'completed')) or
+           (ar.status in ('active','waiting') and ar.id is distinct from $4
+             and exists(select 1 from automations where id=ar.automation_id and status<>'archived')))
        limit 1`,
       [leadId, lead.company_id, campaign ? id : null, campaign ? null : id],
     );

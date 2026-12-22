@@ -1,4 +1,5 @@
 import { extractDomainFromEmail, lookupMxProvider } from '../email/dns.js';
+import { isEmailAddress } from '../email/csv.js';
 import type { EmailVerificationResult } from './types.js';
 
 const DISPOSABLE_DOMAINS = new Set([
@@ -44,6 +45,8 @@ export async function verifyWithMillionVerifier(
   if (result === 'invalid' || result === 'disposable') {
     return { email, status: 'invalid', provider: 'millionverifier', detail: data.subresult };
   }
+  // No verdict: not charged, and the contact stays pending for another try.
+  if (result === 'unknown') throw new Error('MillionVerifier: sem veredito');
   return { email, status: 'risky', provider: 'millionverifier', detail: data.result };
 }
 
@@ -66,12 +69,13 @@ export async function verifyWithReoon(email: string, apiKey: string): Promise<Em
   if (status === 'invalid' || status === 'disposable' || status === 'spamtrap') {
     return { email, status: 'invalid', provider: 'reoon', detail: status };
   }
+  if (status === 'unknown') throw new Error('Reoon: sem veredito');
   return { email, status: 'risky', provider: 'reoon', detail: status };
 }
 
 export async function verifyNativeMxSyntax(email: string): Promise<EmailVerificationResult> {
   const clean = email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) {
+  if (!isEmailAddress(clean)) {
     return { email: clean, status: 'invalid', provider: 'native_dns', detail: 'invalid_syntax' };
   }
 
@@ -86,6 +90,9 @@ export async function verifyNativeMxSyntax(email: string): Promise<EmailVerifica
   }
 
   const mx = await lookupMxProvider(domain);
+  if (mx.failed) {
+    return { email: clean, status: 'pending', provider: 'native_dns', detail: 'dns_unavailable' };
+  }
   if (!mx.mxHost) {
     return { email: clean, status: 'invalid', provider: 'native_dns', detail: 'no_mx_record' };
   }

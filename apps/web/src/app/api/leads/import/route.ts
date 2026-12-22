@@ -12,7 +12,10 @@ import { handleApiError, requireSession } from '@/lib/auth';
 
 const importSchema = z.object({
   clientId: z.string().min(1, 'Selecione um cliente'),
-  csvText: z.string().min(5, 'Cole ou envie um CSV válido'),
+  csvText: z
+    .string()
+    .min(5, 'Cole ou envie um CSV válido')
+    .max(15_000_000, 'Arquivo grande demais. Divida a lista em partes menores.'),
   preview: z.boolean().default(false),
   runMxDetection: z.boolean().default(true),
 });
@@ -95,7 +98,8 @@ export async function POST(req: Request) {
         Array.from({ length: 40 }, async () => {
           for (let d = uniqueDomains.pop(); d && Date.now() < deadline; d = uniqueDomains.pop()) {
             const r = await lookupMxProvider(d);
-            mxCache.set(r.domain, r);
+            // Without an answer from the DNS, the contact stays pending. It is not invalid.
+            if (!r.failed) mxCache.set(r.domain, r);
           }
         }),
       );
@@ -149,9 +153,13 @@ export async function POST(req: Request) {
          on conflict (organization_id, client_id, lower(email))
          do update set
            imported_at = now(),
-           custom_vars = case when leads.company_id is null and excluded.custom_vars ? 'cnpj'
-                              then leads.custom_vars || jsonb_build_object('cnpj', excluded.custom_vars->>'cnpj')
-                              else leads.custom_vars end,
+           custom_vars = leads.custom_vars || case when leads.company_id is null then coalesce(excluded.custom_vars, '{}')
+                                                   else coalesce(excluded.custom_vars, '{}') - 'cnpj' end,
+           website = coalesce(excluded.website, leads.website),
+           phone = coalesce(excluded.phone, leads.phone),
+           -- The domain answers now. An old failure of the DNS does not condemn the address.
+           validation_status = case when leads.validation_status = 'invalid' and leads.validation_provider = 'native_dns'
+                                     and excluded.mx_host is not null then 'pending' else leads.validation_status end,
            first_name = coalesce(excluded.first_name, leads.first_name),
            last_name = coalesce(excluded.last_name, leads.last_name),
            company = coalesce(excluded.company, leads.company),

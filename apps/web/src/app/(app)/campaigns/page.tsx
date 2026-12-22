@@ -247,7 +247,7 @@ export default function CampaignsPage() {
                     </p>
                   </div>
                 </div>
-                <StudyPanel client={c.client_id} campaign={c.id} />
+                {canManage && <StudyPanel client={c.client_id} campaign={c.id} />}
               </div>
             );
           })}

@@ -5,9 +5,9 @@ import { getOrgSettings, updateOrgSettings } from '@/lib/org-settings';
 import { isOperator } from '@/lib/platform';
 
 const updateSettingsSchema = z.object({
-  organizationName: z.string().min(2).optional(),
+  organizationName: z.string().trim().min(2, 'Informe o nome da organização.').max(140).optional(),
   warmupStrategy: z.enum(['native_pool', 'hybrid', 'external_only']).optional(),
-  defaultWebhookUrl: z.string().optional(),
+  defaultWebhookUrl: z.string().max(2000).optional(),
 });
 
 export async function GET() {
@@ -26,7 +26,8 @@ export async function GET() {
       canManage: session.role !== 'member',
       operator,
       organization: orgRes.rows[0],
-      defaultWebhookUrl: settings.defaultWebhookUrl || '',
+      // Whoever has the address can post to it.
+      defaultWebhookUrl: session.role === 'member' ? '' : settings.defaultWebhookUrl || '',
     });
   } catch (err) {
     return handleApiError(err);

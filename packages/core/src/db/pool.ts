@@ -17,10 +17,16 @@ export function getPool(): Pool {
     globalThis.__overb2bPgPool = new Pool({
       connectionString: getDatabaseUrl(),
       // JIT compilation costs seconds on our many short, wide queries and never pays for itself.
-      options: '-c jit=off',
+      // The day of the product is the day in Brazil. In UTC, a send at 21:30 would count for tomorrow.
+      options: '-c jit=off -c timezone=America/Sao_Paulo',
+      keepAlive: true,
       max: Number(process.env.PG_POOL_MAX || 15),
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
+    });
+    // The database may close an idle connection, as in a restart. Without a listener that ends the process.
+    globalThis.__overb2bPgPool.on('error', (err) => {
+      console.error('[OverB2B] Conexão ociosa com o banco encerrada:', err.message);
     });
   }
   return globalThis.__overb2bPgPool;
@@ -37,6 +43,9 @@ export async function withTransaction<T>(
   fn: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
   const client = await getPool().connect();
+  // The pool only listens to idle connections. The failed query already carries the error.
+  const ignore = () => {};
+  client.on('error', ignore);
   try {
     await client.query('BEGIN');
     const result = await fn(client);
@@ -47,6 +56,7 @@ export async function withTransaction<T>(
     await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally {
+    client.off('error', ignore);
     client.release();
   }
 }

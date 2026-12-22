@@ -90,6 +90,8 @@ export default function ClientsPage() {
       setAlertWebhookUrl('');
       setNotes('');
       await Promise.all([load(), refreshClients()]);
+    } catch {
+      setError('Falha de conexão. Tente novamente.');
     } finally {
       setSaving(false);
     }

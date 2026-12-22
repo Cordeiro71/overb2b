@@ -1,30 +1,34 @@
 import { z } from 'zod';
 import { query, withTransaction } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
+import { assertSchedule, clock, sendDays, timezone } from '@/lib/schedule';
 
 const stepSchema = z.object({
-  stepOrder: z.coerce.number().int().min(1),
-  delayDays: z.coerce.number().int().min(0).default(0),
-  subjectTemplate: z.string().trim().min(1, 'Informe o assunto do passo'),
-  bodyTemplate: z.string().trim().min(5, 'Informe o corpo do e-mail'),
+  delayDays: z.coerce.number().int().min(0).max(90).default(0),
+  subjectTemplate: z.string().trim().min(1, 'Informe o assunto do passo').max(300, 'Encurte o assunto.'),
+  bodyTemplate: z.string().trim().min(5, 'Informe o corpo do e-mail').max(10000, 'Encurte a mensagem.'),
   isReplyInThread: z.boolean().default(true),
 });
 
 const createCampaignSchema = z.object({
   clientId: z.string().min(1, 'Selecione o cliente'),
-  name: z.string().min(2, 'Informe o nome da campanha'),
+  name: z.string().trim().min(2, 'Informe o nome da campanha').max(200, 'Encurte o nome.'),
   mxRoutingEnabled: z.boolean().default(true),
   plainTextOnly: z.boolean().default(true),
   stopOnReply: z.boolean().default(true),
   stopOnDomainReply: z.boolean().default(true),
   minDelayMinutes: z.coerce.number().int().min(1).max(60).default(4),
   maxDelayMinutes: z.coerce.number().int().min(2).max(120).default(13),
-  sendWindowStart: z.string().default('08:30'),
-  sendWindowEnd: z.string().default('18:00'),
-  timezone: z.string().default('America/Sao_Paulo'),
-  sendDays: z.array(z.number().int().min(1).max(7)).default([1, 2, 3, 4, 5]),
-  mailboxIds: z.array(z.string()).default([]),
-  steps: z.array(stepSchema).min(1, 'Adicione pelo menos 1 passo na cadência'),
+  sendWindowStart: clock.default('08:30'),
+  sendWindowEnd: clock.default('18:00'),
+  timezone: timezone.default('America/Sao_Paulo'),
+  sendDays: sendDays.default([1, 2, 3, 4, 5]),
+  mailboxIds: z
+    .array(z.string().regex(/^[1-9]\d{0,17}$/))
+    .max(200)
+    .default([])
+    .transform((ids) => [...new Set(ids)]),
+  steps: z.array(stepSchema).min(1, 'Adicione pelo menos 1 passo na cadência').max(15),
   autoEnrollValidLeads: z.literal(false).optional(),
   activateImmediately: z.literal(false).optional(),
   goal: z
@@ -86,13 +90,12 @@ export async function POST(req: Request) {
       [body.clientId, session.organizationId],
     );
     if (!client.rowCount) return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
-    if (
-      !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.sendWindowStart) ||
-      !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.sendWindowEnd) ||
-      body.sendWindowStart >= body.sendWindowEnd ||
-      body.minDelayMinutes > body.maxDelayMinutes
-    )
-      return Response.json({ error: 'Confira os intervalos e a janela de envio.' }, { status: 400 });
+    assertSchedule({
+      start: body.sendWindowStart,
+      end: body.sendWindowEnd,
+      min: body.minDelayMinutes,
+      max: body.maxDelayMinutes,
+    });
     const result = await withTransaction(async (tx) => {
       const allowed = await tx.query(
         "select id from mailboxes where id=any($1::bigint[]) and organization_id=$2 and (client_id=$3 or client_id is null) and status in ('ready','active') for share",
@@ -125,14 +128,15 @@ export async function POST(req: Request) {
       );
       const campaignId = campRes.rows[0].id;
 
-      for (const step of body.steps) {
+      // The order of the list is the order of the messages.
+      for (const [index, step] of body.steps.entries()) {
         await tx.query(
           `insert into campaign_steps (campaign_id, step_order, delay_days, subject_template, body_template, is_reply_in_thread)
            values ($1, $2, $3, $4, $5, $6)`,
           [
             campaignId,
-            step.stepOrder,
-            step.delayDays,
+            index + 1,
+            index ? step.delayDays : 0,
             step.subjectTemplate,
             step.bodyTemplate,
             step.isReplyInThread,

@@ -35,6 +35,8 @@ services:
       context: .
       dockerfile: apps/worker/Dockerfile
     restart: unless-stopped
+    # The worker finishes the message in progress before it stops.
+    stop_grace_period: 60s
     depends_on:
       postgres:
         condition: service_healthy

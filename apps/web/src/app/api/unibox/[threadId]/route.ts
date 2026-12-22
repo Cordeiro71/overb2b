@@ -31,7 +31,10 @@ export async function GET(_req: Request, context: { params: Promise<{ threadId: 
               l.company as lead_company, l.role_title as lead_role,
               (select case when count(*)=1 then min(due_at) end from commitments k
                where k.organization_id=t.organization_id and k.thread_id=t.id and k.status='open'
-                 and k.action='Registrar resultado da reunião' and k.due_at <= now()) as meeting_due
+                 and k.action='Registrar resultado da reunião' and k.due_at <= now()) as meeting_due,
+              (select json_build_object('to',a.details->>'to','at',a.created_at,
+                 'settled',a.created_at<now()-interval '3 minutes' or a.details ? 'uncertain')
+               from recovery_actions a where a.thread_id=t.id and a.action='reply_pending') as pending_reply
        from threads t
        left join clients c on c.id = t.client_id
        join mailboxes m on m.id = t.mailbox_id

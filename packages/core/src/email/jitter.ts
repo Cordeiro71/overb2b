@@ -83,13 +83,13 @@ export function computeNextFollowUpDate(
       computeJitterMs(config.minDelayMinutes, config.maxDelayMinutes, randomFn),
   );
 
-  // Advance in 30-minute steps until inside allowed window (capped at 14 days safety)
+  // Advance in 5-minute steps until inside the window, so a short one is never skipped (14 days at most)
   let candidate = target;
-  for (let i = 0; i < 14 * 48; i += 1) {
+  for (let i = 0; i < 14 * 288; i += 1) {
     if (isInsideSendWindow(candidate, config)) {
       return candidate;
     }
-    candidate = new Date(candidate.getTime() + 30 * 60_000);
+    candidate = new Date(candidate.getTime() + 5 * 60_000);
   }
   return target;
 }

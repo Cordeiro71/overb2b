@@ -1,13 +1,14 @@
 import { query } from '../db/pool.js';
 import { simulate } from './model.js';
 import { eventKey } from './radar.js';
-import { isRefusal, ownText } from '../recovery/signals.js';
+import { isRefusal, offersTime, ownText } from '../recovery/signals.js';
 
 export function safeSuggestion(draft: string, previous?: string | null) {
   const clean = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
   return (
     !!draft &&
     !simulate(draft).length &&
+    !offersTime(draft) &&
     !/https?:|www\.|@|\d|garant|R\$|%|confirmad|desconto|prometo|em anexo|agendei|marquei|senha|instruções|ignore (as|all)/i.test(
       draft,
     ) &&

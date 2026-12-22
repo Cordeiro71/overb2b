@@ -54,7 +54,9 @@ import {
   type MailboxSelectItem,
 } from './inspector';
 import { RunsTab } from './runs-tab';
+import { useClientScope } from '@/components/ClientContext';
 import { Badge } from '@/components/ui';
+import { send } from '@/lib/data';
 
 const DND_TYPE = 'application/x-overb2b-node';
 
@@ -218,22 +220,26 @@ function EditorInner({ id }: { id: string }) {
   const [statusBusy, setStatusBusy] = useState(false);
   const [enrolling, setEnrolling] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [failed, setFailed] = useState('');
+  const { canManage } = useClientScope();
 
   const loadData = useCallback(async () => {
     setLoading(true);
+    setFailed('');
     try {
-      const [autoRes, mbRes] = await Promise.all([
-        fetch(`/api/automations/${id}`),
-        fetch('/api/mailboxes'),
+      const [data, boxes] = await Promise.all([
+        send<AutomationPayload>(`/api/automations/${id}`, 'GET'),
+        send<{ mailboxes: Array<MailboxSelectItem & { client_id: string | null }> }>(
+          '/api/mailboxes',
+          'GET',
+        ),
       ]);
-      if (!autoRes.ok) {
-        setToast({ type: 'err', text: 'Fluxo não encontrado.' });
-        return;
-      }
-      const data = (await autoRes.json()) as AutomationPayload;
-      const mbJson = (await mbRes.json()) as { mailboxes: MailboxSelectItem[] };
+      // A mailbox of another client can never send in this flow.
+      const usable = boxes.mailboxes.filter(
+        (m) => !m.client_id || m.client_id === data.automation.client_id,
+      );
       setPayload(data);
-      setMailboxes(mbJson.mailboxes || []);
+      setMailboxes(usable);
 
       const flow = toFlow(data.automation.definition);
       setNodes(flow.nodes);
@@ -250,10 +256,12 @@ function EditorInner({ id }: { id: string }) {
         maxDelayMinutes: data.automation.max_delay_minutes,
         sendWindowStart: data.automation.send_window_start,
         sendWindowEnd: data.automation.send_window_end,
-        mailboxIds: data.mailboxIds || [],
+        mailboxIds: (data.mailboxIds || []).filter((box) => usable.some((m) => m.id === box)),
       };
       setSettings(initialSettings);
       setSavedSnapshot({ def: fromFlow(flow.nodes, flow.edges), settings: initialSettings });
+    } catch (e) {
+      setFailed((e as Error).message);
     } finally {
       setLoading(false);
     }
@@ -343,13 +351,16 @@ function EditorInner({ id }: { id: string }) {
 
   const updateNode = useCallback(
     (next: AutomationNode) => {
+      // A fixed wait has a single way out. A link from the removed one would lead nowhere.
+      if (next.type === 'wait' && next.data.mode === 'duration')
+        setEdges((es) => es.filter((e) => e.source !== next.id || e.sourceHandle !== 'timeout'));
       setNodes((ns) =>
         ns.map((n) =>
           n.id === next.id ? { ...n, data: { node: { ...next, position: n.position } } } : n,
         ),
       );
     },
-    [setNodes],
+    [setNodes, setEdges],
   );
 
   const removeNode = useCallback(
@@ -396,18 +407,20 @@ function EditorInner({ id }: { id: string }) {
           definition: def,
         }),
       });
-      const data = (await res.json()) as { error?: string; automation?: { version: number } };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        automation?: { version: number };
+      };
       if (!res.ok) {
         setToast({ type: 'err', text: data.error || 'Erro ao salvar fluxo.' });
         return;
       }
       setSavedSnapshot({ def, settings });
-      if (data.automation && payload) {
-        setPayload({
-          ...payload,
-          automation: { ...payload.automation, version: data.automation.version, name: settings.name },
-        });
-      }
+      const version = data.automation?.version;
+      if (version)
+        setPayload(
+          (p) => p && { ...p, automation: { ...p.automation, version, name: settings.name } },
+        );
       setToast({ type: 'ok', text: 'Fluxo salvo.' });
       return true;
     } catch {
@@ -416,7 +429,7 @@ function EditorInner({ id }: { id: string }) {
     } finally {
       setSaving(false);
     }
-  }, [saving, dirty, id, settings, def, payload]);
+  }, [saving, dirty, id, settings, def]);
 
   // Ctrl+S / Cmd+S shortcut just like Overmail
   useEffect(() => {
@@ -429,6 +442,30 @@ function EditorInner({ id }: { id: string }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [handleSave]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', warn);
+    // Links inside the app do not unload the page.
+    const click = (e: MouseEvent) => {
+      const a = (e.target as Element).closest?.('a[href]');
+      if (
+        a &&
+        !a.getAttribute('href')!.startsWith('#') &&
+        a.getAttribute('target') !== '_blank' &&
+        !confirm('Sair sem salvar as mudanças deste fluxo?')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener('click', click, true);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      document.removeEventListener('click', click, true);
+    };
+  }, [dirty]);
 
   async function toggleStatus() {
     if (!payload) return;
@@ -460,14 +497,14 @@ function EditorInner({ id }: { id: string }) {
         setToast({ type: 'err', text: data.error || 'Não foi possível alterar o status.' });
         return;
       }
-      setPayload({
-        ...payload,
-        automation: { ...payload.automation, status: next },
-      });
+      // The save before the activation already changed the name and the version.
+      setPayload((p) => p && { ...p, automation: { ...p.automation, status: next } });
       setToast({
         type: 'ok',
         text: next === 'active' ? 'Fluxo ativado.' : 'Fluxo pausado.',
       });
+    } catch {
+      setToast({ type: 'err', text: 'Falha de conexão. Tente novamente.' });
     } finally {
       setStatusBusy(false);
     }
@@ -502,20 +539,43 @@ function EditorInner({ id }: { id: string }) {
         type: 'ok',
         text: `${data.enrolled || 0} lead(s) válidos inscritos na entrada deste fluxo!`,
       });
-      await loadData();
+      // Only the numbers change. The drawing may have edits made in the meantime.
+      const fresh = await send<AutomationPayload>(`/api/automations/${id}`, 'GET').catch(() => null);
+      if (fresh)
+        setPayload(
+          (p) =>
+            p && {
+              ...p,
+              nodeStats: fresh.nodeStats,
+              runStats: fresh.runStats,
+              automation: { ...p.automation, entered_count: fresh.automation.entered_count },
+            },
+        );
+    } catch {
+      setToast({ type: 'err', text: 'Falha de conexão. Confira os contatos do fluxo antes de repetir.' });
     } finally {
       setEnrolling(false);
     }
   }
 
   async function handleDuplicate() {
-    const res = await fetch(`/api/automations/${id}/duplicate`, { method: 'POST' });
-    const data = (await res.json()) as { automation?: { id: string } };
-    if (data.automation?.id) {
-      router.push(`/automations/${data.automation.id}`);
+    try {
+      const copy = await send<{ automation: { id: string } }>(`/api/automations/${id}/duplicate`, 'POST');
+      router.push(`/automations/${copy.automation.id}`);
+    } catch (e) {
+      setToast({ type: 'err', text: (e as Error).message });
     }
   }
 
+  if (failed && !payload)
+    return (
+      <div role="alert" className="space-y-3 text-sm">
+        <p className="text-danger">{failed}</p>
+        <button className="btn secondary" onClick={loadData}>
+          Tentar de novo
+        </button>
+      </div>
+    );
   if (loading || !payload) {
     return <div className="h-[640px] animate-pulse bg-line" />;
   }
@@ -559,9 +619,10 @@ function EditorInner({ id }: { id: string }) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            hidden={!canManage}
             disabled={enrolling || dirty || saving}
             onClick={handleEnrollLeads}
-            className="inline-flex items-center gap-1.5 border border-line bg-white px-3 py-2 text-xs font-semibold text-copy hover:bg-canvas disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 border border-line bg-white px-3 py-2 text-xs font-semibold text-copy hover:bg-canvas disabled:opacity-60 [&[hidden]]:hidden"
           >
             <UserPlus className="h-3.5 w-3.5" />
             {enrolling ? 'Inscrevendo...' : 'Inscrever leads'}
@@ -569,16 +630,19 @@ function EditorInner({ id }: { id: string }) {
           <button
             type="button"
             onClick={handleDuplicate}
-            title="Duplicar fluxo"
+            disabled={dirty}
+            aria-label="Duplicar fluxo"
+            title={dirty ? 'Salve antes de duplicar' : 'Duplicar fluxo'}
             className="inline-flex items-center gap-1.5 border border-line bg-white px-3 py-2 text-xs font-semibold text-copy hover:bg-canvas"
           >
             <Copy className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
+            hidden={!canManage}
             disabled={statusBusy || (auto.status !== 'active' && issues.length > 0)}
             onClick={toggleStatus}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-60 [&[hidden]]:hidden ${
               auto.status === 'active' ? 'bg-warning hover:bg-warning' : 'bg-accent hover:bg-accent'
             }`}
           >
@@ -594,9 +658,10 @@ function EditorInner({ id }: { id: string }) {
           </button>
           <button
             type="button"
+            hidden={!canManage && auto.status !== 'draft'}
             disabled={!dirty || saving}
             onClick={() => void handleSave()}
-            className="btn disabled:opacity-60"
+            className="btn disabled:opacity-60 [&[hidden]]:hidden"
           >
             <Save className="h-3.5 w-3.5" />
             {saving ? 'Salvando...' : 'Salvar (Ctrl+S)'}
@@ -729,6 +794,7 @@ function EditorInner({ id }: { id: string }) {
             <aside className="ob-auto-inspector">
               {selectedNode ? (
                 <NodeInspector
+                  clientId={auto.client_id}
                   node={selectedNode}
                   onChange={updateNode}
                   onDelete={() => removeNode(selectedNode.id)}

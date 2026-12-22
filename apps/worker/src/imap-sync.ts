@@ -2,19 +2,24 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import {
   analyzeInboundEmail,
-  assertSafeWebhookUrl,
   decryptJson,
+  findPrivateMailHost,
   isWarmupMessage,
   normalizeMessageId,
   query,
+  storableText,
   type MailboxCredentials,
   type OrganizationIntegrationSettings,
 } from '@overb2b/core';
 import { classifyReceived, receiveInbound } from './inbound.js';
 import { notifyAutomationLeadReplied } from './automation-engine.js';
+import { stopping } from './stop.js';
+import { postWebhook } from './webhook.js';
 
 const WARMUP_HEADER = 'x-overb2b-warmup';
 const MAX_ATTEMPTS = 5;
+// The text comes first in a message. Attachments are not used and could exhaust the memory.
+const MAX_SOURCE = 2_000_000;
 // Messages that failed to process, by mailbox and UID. Give up after a few tries instead of blocking the inbox.
 const attempts = new Map<string, number>();
 
@@ -41,17 +46,10 @@ async function sendHotLeadWebhook(
   },
 ): Promise<void> {
   try {
-    const safeUrl = await assertSafeWebhookUrl(webhookUrl);
-    await fetch(safeUrl, {
-      method: 'POST',
-      redirect: 'error',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        event: 'overb2b.hot_reply',
-        text: `🔥 [OverB2B - ${payload.clientName}] Novo lead ${payload.category}: ${payload.leadEmail}\nAssunto: ${payload.subject}\nResumo IA: ${payload.summary}`,
-        data: payload,
-      }),
-      signal: AbortSignal.timeout(8_000),
+    await postWebhook(webhookUrl, {
+      event: 'overb2b.hot_reply',
+      text: `🔥 [OverB2B - ${payload.clientName}] Novo lead ${payload.category}: ${payload.leadEmail}\nAssunto: ${payload.subject}\nResumo IA: ${payload.summary}`,
+      data: payload,
     });
   } catch (err) {
     console.warn('[Webhook] Falha ao notificar lead quente:', err instanceof Error ? err.message : String(err));
@@ -62,6 +60,25 @@ function reportType(header: unknown): string {
   const h = header as { value?: string; params?: Record<string, string> } | string | undefined;
   if (!h || typeof h === 'string') return h || '';
   return `${h.value || ''}; report-type=${h.params?.['report-type'] || ''}`;
+}
+
+/** An answer to our message may land in spam. Only what references a conversation of this mailbox is moved. */
+async function rescueReplies(client: ImapFlow, mailboxId: string): Promise<void> {
+  const recent = await client.search({ since: new Date(Date.now() - 3 * 86_400_000) }, { uid: true });
+  const uids = Array.isArray(recent) ? recent.slice(-100) : [];
+  if (!uids.length) return;
+  const found = (await client.fetchAll(uids, { uid: true, envelope: true }, { uid: true }))
+    .map((m) => ({ uid: m.uid, answers: normalizeMessageId(m.envelope?.inReplyTo) }))
+    .filter((m) => m.answers);
+  if (!found.length) return;
+  const { rows } = await query<{ id: string }>(
+    `select x.id from unnest($2::text[]) x(id) where exists(
+       select 1 from messages where mailbox_id=$1 and message_id=x.id and direction='outbound')`,
+    [mailboxId, found.map((m) => m.answers)],
+  );
+  const ours = new Set(rows.map((r) => r.id));
+  const move = found.filter((m) => ours.has(m.answers!)).map((m) => m.uid);
+  if (move.length) await client.messageMove(move, 'INBOX', { uid: true });
 }
 
 /** Records where each warmup message really landed. About a third gets a natural reply some time later. */
@@ -80,17 +97,41 @@ export async function recordWarmupArrival(
   );
 }
 
+// A reason to stop sending stays visible. IMAP only replaces or clears its own messages.
+const KEEP_REASON =
+  "last_error is not null and last_error not like 'IMAP:%' and status in ('paused_bounce','error')";
+
+/** Moves the mailbox to the end of the queue, so a broken one never holds the others. */
+async function skip(id: string, error: string | null): Promise<number> {
+  await query(
+    `update mailboxes set last_synced_at=now(),
+       last_error=case when $2::text is null or ${KEEP_REASON} then last_error else $2 end where id=$1`,
+    [id, error],
+  );
+  return 0;
+}
+
 export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
   if (String(process.env.DRY_RUN_MODE || '').toLowerCase() === 'true') {
     return 0;
   }
 
-  const creds = decryptJson<MailboxCredentials>(mb.credentials_enc);
-  if (!creds.imapHost) return 0;
+  let creds: MailboxCredentials;
+  try {
+    creds = decryptJson<MailboxCredentials>(mb.credentials_enc);
+  } catch {
+    return skip(mb.id, 'IMAP: não foi possível ler a senha salva. Digite a senha da caixa de novo.');
+  }
+  if (!creds.imapHost) return skip(mb.id, null);
+  if ((await findPrivateMailHost(creds.imapHost)) !== null)
+    return skip(mb.id, 'IMAP: servidor inválido. Confira o endereço.');
 
-  const orgSettings: OrganizationIntegrationSettings = mb.settings_enc
-    ? decryptJson<OrganizationIntegrationSettings>(mb.settings_enc)
-    : {};
+  let orgSettings: OrganizationIntegrationSettings = {};
+  try {
+    if (mb.settings_enc) orgSettings = decryptJson<OrganizationIntegrationSettings>(mb.settings_enc);
+  } catch {
+    console.error(`[IMAP] Configurações da organização ${mb.organization_id} ilegíveis.`);
+  }
 
   const client = new ImapFlow({
     host: creds.imapHost,
@@ -120,8 +161,9 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
     );
 
     if (spamFolder) {
-      const spamLock = await client.getMailboxLock(spamFolder.path);
+      let spamLock: Awaited<ReturnType<typeof client.getMailboxLock>> | undefined;
       try {
+        spamLock = await client.getMailboxLock(spamFolder.path);
         const searchRes = await client.search({ header: { [WARMUP_HEADER]: '1' } }, { uid: true });
         const spamUids = Array.isArray(searchRes) ? searchRes : [];
         if (spamUids.length > 0) {
@@ -135,8 +177,13 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
         }
       } catch {
         // Some IMAP servers reject custom header search in Junk — skip safely
+      }
+      try {
+        if (spamLock) await rescueReplies(client, mb.id);
+      } catch (err) {
+        console.warn('[IMAP] Spam não verificado:', err instanceof Error ? err.message : err);
       } finally {
-        spamLock.release();
+        spamLock?.release();
       }
     }
 
@@ -145,6 +192,7 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
     let maxUid = Number(mb.last_imap_uid || 0);
     const warmupUids: number[] = [];
     const warmupIds: (string | null)[] = [];
+    const senders = new Map<number, string>();
 
     try {
       const statusInfo = await client.status('INBOX', { messages: true, uidNext: true, uidValidity: true });
@@ -158,7 +206,11 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
         await query('update mailboxes set imap_uid_validity=$2 where id=$1', [mb.id, validity]);
       const uidRange = maxUid > 0 ? `${maxUid + 1}:*` : '1:*';
       if (!statusInfo.messages || (maxUid > 0 && statusInfo.uidNext && maxUid + 1 >= statusInfo.uidNext)) {
-        await query(`update mailboxes set last_synced_at = now() where id = $1`, [mb.id]);
+        await query(
+          `update mailboxes set last_synced_at = now(),
+             last_error = case when last_error like 'IMAP:%' then null else last_error end where id = $1`,
+          [mb.id],
+        );
         return 0;
       }
 
@@ -169,7 +221,8 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
           : uidRange;
       const useUid = maxUid > 0;
 
-      for await (const msg of client.fetch(fetchRange, { uid: true, source: true, internalDate: true }, { uid: useUid })) {
+      let read = 0;
+      for await (const msg of client.fetch(fetchRange, { uid: true, source: { start: 0, maxLength: MAX_SOURCE }, internalDate: true }, { uid: useUid })) {
         if (msg.uid <= maxUid) continue;
         if (!msg.source) {
           maxUid = msg.uid;
@@ -187,25 +240,36 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
           }
           await query(
             `insert into inbox_receipts(mailbox_id,source_key,provider_uid,uid_validity,outcome,from_email,subject,received_at)
-             values($1,$2,$3,$4,'review',null,'Mensagem não processada. Abra a caixa de entrada.',now())
+             values($1,$2,$3,$4,'review',$5,'Mensagem não processada. Abra a caixa de entrada.',now())
              on conflict do nothing`,
-            [mb.id, 'uid:' + validity + ':' + msg.uid, msg.uid, validity],
+            [mb.id, 'uid:' + validity + ':' + msg.uid, msg.uid, validity, senders.get(msg.uid) ?? null],
           );
         }
         attempts.delete(attempt);
         maxUid = msg.uid;
+        // Keeps the progress if the process ends in the middle of a long inbox.
+        read += 1;
+        if (read % 20 === 0)
+          await query('update mailboxes set last_imap_uid=greatest(last_imap_uid,$2) where id=$1', [mb.id, maxUid]);
+        if (stopping.now) break;
       }
 
       async function processMessage(uid: number, source: Buffer, received: unknown, validity: string) {
         const parsed = await simpleParser(source);
-        const fromEmail = parsed.from?.value?.[0]?.address?.toLowerCase() || '';
-        const fromName = parsed.from?.value?.[0]?.name || fromEmail;
+        const fromEmail = storableText(parsed.from?.value?.[0]?.address?.toLowerCase() || '');
+        const fromName = storableText(parsed.from?.value?.[0]?.name || fromEmail).slice(0, 300);
+        senders.set(uid, fromEmail);
         if (!fromEmail || fromEmail === mb.email.toLowerCase()) return false;
 
-        const subject = parsed.subject || '(Sem assunto)';
-        const bodyText = (parsed.text || '').trim() || '(Sem conteúdo de texto)';
-        const messageId = normalizeMessageId(parsed.messageId);
-        const inReplyTo = normalizeMessageId(parsed.inReplyTo);
+        const subject = storableText(parsed.subject || '(Sem assunto)').slice(0, 1000);
+        const bodyText = storableText(parsed.text || '').trim().slice(0, 200_000) || '(Sem conteúdo de texto)';
+        const messageId = normalizeMessageId(storableText(parsed.messageId || ''));
+        const inReplyTo = normalizeMessageId(storableText(parsed.inReplyTo || ''));
+        const references = [parsed.references ?? []]
+          .flat()
+          .slice(-50)
+          .map((id) => normalizeMessageId(storableText(id)))
+          .filter((id) => id !== null);
 
         // Skip warmup peer messages from polluting Unibox
         const isWarmupHeader = Boolean(parsed.headers.get(WARMUP_HEADER));
@@ -229,18 +293,26 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
             'content-type': reportType(parsed.headers.get('content-type')),
             'x-failed-recipients': String(parsed.headers.get('x-failed-recipients') || ''),
           },
+          report: parsed.attachments
+            .filter((a) => a.contentType === 'message/delivery-status')
+            .map((a) => a.content.toString('utf8'))
+            .join('\n'),
         });
 
         const event = {
           mailboxId: mb.id, organizationId: mb.organization_id, uid,
           uidValidity: validity, fromEmail, fromName, subject, bodyText,
-          messageId, inReplyTo, sentAt: received instanceof Date ? received : new Date(),
+          messageId, inReplyTo, references, sentAt: received instanceof Date ? received : new Date(),
           analysis: bounceCheck,
         };
         const target = await receiveInbound(event);
         if (!target) return false;
+        // Classify before waking the flow, because its next step may depend on the category.
+        const triage = await classifyReceived(event, target).catch((err) => {
+          console.error('[IMAP] Classificação não concluída:', err instanceof Error ? err.message : err);
+          return null;
+        });
         if (target.leadId) await notifyAutomationLeadReplied(mb.organization_id, target.leadId);
-        const triage = await classifyReceived(event, target);
         const webhookUrl = target.webhook || orgSettings.defaultWebhookUrl;
         if (triage && webhookUrl) {
           await sendHotLeadWebhook(webhookUrl, {
@@ -256,7 +328,8 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
         await recordWarmupArrival(mb.id, warmupIds, 'inbox');
       }
       await query(
-        `update mailboxes set last_imap_uid = greatest(last_imap_uid,$2), last_synced_at = now(), last_error = null where id = $1`,
+        `update mailboxes set last_imap_uid = greatest(last_imap_uid,$2), last_synced_at = now(),
+           last_error = case when last_error like 'IMAP:%' then null else last_error end where id = $1`,
         [mb.id, maxUid],
       );
     } finally {
@@ -265,10 +338,7 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
     console.error(`[IMAP] Erro sincronizando ${mb.email}:`, errMsg);
-    await query(
-      `update mailboxes set last_synced_at = now(), last_error = $2 where id = $1`,
-      [mb.id, `IMAP: ${errMsg.slice(0, 300)}`],
-    );
+    await skip(mb.id, `IMAP: ${errMsg.slice(0, 300)}`);
   } finally {
     await client.logout().catch(() => {});
   }
@@ -294,9 +364,12 @@ export async function syncAllActiveMailboxesImap(): Promise<number> {
   const pending = [...res.rows];
   await Promise.all(
     Array.from({ length: 6 }, async () => {
-      for (let mb = pending.shift(); mb; mb = pending.shift()) {
-        const count = await syncSingleMailboxImap(mb);
-        total += count;
+      for (let mb = pending.shift(); mb && !stopping.now; mb = pending.shift()) {
+        try {
+          total += await syncSingleMailboxImap(mb);
+        } catch (err) {
+          console.error(`[IMAP] Caixa ${mb.id}:`, err instanceof Error ? err.message : err);
+        }
       }
     }),
   );

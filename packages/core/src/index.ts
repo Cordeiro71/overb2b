@@ -1,5 +1,6 @@
 export * from './db/pool.js';
 export * from './db/migrate.js';
+export * from './security/secret.js';
 export * from './security/crypto.js';
 export * from './security/password.js';
 export * from './security/jwt.js';
@@ -14,6 +15,7 @@ export * from './email/dns.js';
 export * from './email/spintax.js';
 export * from './email/jitter.js';
 export * from './email/bounce.js';
+export * from './email/delivery.js';
 export * from './email/threading.js';
 export * from './email/csv.js';
 export * from './providers/types.js';
@@ -28,6 +30,7 @@ export * from './automations/presets.js';
 
 export * from './outreach/mailboxes.js';
 export * from './outreach/rules.js';
+export * from './outreach/block.js';
 export * from './outreach/resolve.js';
 export * from './recovery/signals.js';
 export * from './recovery/today.js';

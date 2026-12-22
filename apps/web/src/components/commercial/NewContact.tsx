@@ -31,7 +31,7 @@ export default function NewContact({ company, done }: { company?: string; done: 
           Cliente
           <select className={field} required name="client">
             <option value="">Escolha o cliente</option>
-            {clients.map((c) => (
+            {clients.filter((c) => c.status === 'active').map((c) => (
               <option value={c.id} key={c.id}>
                 {c.name}
               </option>

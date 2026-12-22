@@ -174,7 +174,7 @@ function Volume({ points }: { points: DashboardData['chart'] }) {
 }
 
 export default function DashboardPage({ sending, days }: { sending: boolean; days: number }) {
-  const { selectedClientId } = useClientScope();
+  const { selectedClientId, canManage } = useClientScope();
   const { data, error, reload } = useData<DashboardData>(sources.dashboard(selectedClientId, days));
 
   if (error)
@@ -316,9 +316,11 @@ export default function DashboardPage({ sending, days }: { sending: boolean; day
               {boxes.sentToday} / {boxes.dailyCapacity}
             </span>
           </p>
-          <Link href="/mailboxes?connect=1">
-            <Plus size={15} /> Conectar caixa
-          </Link>
+          {canManage && (
+            <Link href="/mailboxes?connect=1">
+              <Plus size={15} /> Conectar caixa
+            </Link>
+          )}
         </div>
       )}
     </div>

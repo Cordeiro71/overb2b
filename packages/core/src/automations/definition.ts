@@ -339,7 +339,7 @@ export function validateAutomationDefinition(def: AutomationDefinition): Automat
 
     if (node.type === 'webhook') {
       const url = node.data.url.trim();
-      if (!url || !/^https?:\/\/.+/i.test(url)) {
+      if (!url || !/^https:\/\/.+/i.test(url)) {
         issues.push({ code: 'webhook_url', nodeId: node.id });
       }
     }

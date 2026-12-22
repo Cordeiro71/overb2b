@@ -1,40 +1,31 @@
-import { registerBounce, query, withTransaction } from '@overb2b/core';
-import { blockAddress } from './inbound.js';
+import {
+  blockAddress,
+  DeliveryError,
+  decryptJson,
+  query,
+  registerBounce,
+  withTransaction,
+  type FailureKind,
+  type MailboxCredentials,
+} from '@overb2b/core';
 
-/**
- * recipient   the address does not exist
- * rejected    the provider refused this message (policy, quota, content)
- * credentials the mailbox could not sign in
- * connection  nothing was handed over, try later
- * uncertain   the message was handed over and the acknowledgement never came
- */
-export type FailureKind = 'recipient' | 'rejected' | 'credentials' | 'connection' | 'uncertain';
-
-export class DeliveryError extends Error {
-  constructor(
-    message: string,
-    readonly kind: FailureKind,
-  ) {
-    super(message);
-    this.name = 'DeliveryError';
+/** The key that protects the passwords may have changed. That stops the mailbox, never the contacts. */
+export async function mailboxCredentials(mailbox: { id: string; credentials_enc: string }) {
+  try {
+    return decryptJson<MailboxCredentials>(mailbox.credentials_enc);
+  } catch {
+    const message = 'Não foi possível ler a senha salva. Digite a senha da caixa de novo.';
+    await query("update mailboxes set status='error',last_error=$2,updated_at=now() where id=$1", [
+      mailbox.id,
+      message,
+    ]);
+    throw new DeliveryError(message, 'credentials');
   }
 }
 
-const UNKNOWN_USER =
-  /\b5\.1\.(?:1|2|3|6|10)\b|user unknown|unknown user|no such (?:user|recipient|mailbox)|does not exist|address not found|recipient not found|invalid recipient|mailbox not found|inexistente|não encontrad/i;
-
-export function classifyFailure(error: unknown, handedOver: boolean): FailureKind {
-  const e = error as { code?: string; responseCode?: number; response?: string; message?: string };
-  const code = Number(e?.responseCode) || 0;
-  if (e?.code === 'EAUTH') return code >= 400 && code < 500 ? 'connection' : 'credentials';
-  // Any numbered answer is a definite refusal, even after the content was transferred.
-  if (code >= 500)
-    return UNKNOWN_USER.test(`${e.response || ''} ${e.message || ''}`) ? 'recipient' : 'rejected';
-  if (code >= 400) return 'connection';
-  return handedOver ? 'uncertain' : 'connection';
-}
-
 const MAX_REFUSALS = 5;
+// The mailbox reached a limit of its provider. The contact has nothing to do with it.
+const QUOTA = /\b[45]\.4\.5\b|quota|(?:daily|hourly|sending|rate|user) (?:\w+ )?limit|limit exceeded|too many (?:messages|recipients)/i;
 
 /** Decides what a failed attempt means. Only an unconfirmed delivery keeps its reservation. */
 export async function settleFailure(input: {
@@ -59,6 +50,8 @@ export async function settleFailure(input: {
     input.error instanceof DeliveryError ? input.error.kind : input.key ? 'uncertain' : null;
 
   await withTransaction(async (tx) => {
+    // Same lock order as the reservation and IMAP: the mailbox first.
+    if (input.mailboxId) await tx.query('select id from mailboxes where id=$1 for update', [input.mailboxId]);
     if (failure === 'uncertain') {
       await tx.query(
         'update outreach_dispatches set uncertain_at=now(),error=$2 where action_key=$1 and sent_at is null',
@@ -85,9 +78,10 @@ export async function settleFailure(input: {
       ]);
       return;
     }
+    const quota = failure === 'rejected' && QUOTA.test(message);
     if (failure && input.mailboxId)
       await tx.query(
-        `update mailboxes set last_error=$2,status=case when $3::boolean then 'error' else status end,updated_at=now()
+        `update mailboxes set last_error=$2,send_retry_at=now()+$4*interval '1 minute',status=case when $3::boolean then 'error' else status end,updated_at=now()
          where id=$1`,
         [
           input.mailboxId,
@@ -97,9 +91,10 @@ export async function settleFailure(input: {
               ? 'O provedor recusou um envio. '
               : 'Falha de conexão no envio. ') + message,
           failure === 'credentials',
+          quota ? 240 : failure === 'rejected' ? 10 : 30,
         ],
       );
-    const counts = failure === 'rejected' || failure === null;
+    const counts = (failure === 'rejected' && !quota) || failure === null;
     await tx.query(
       `update ${table} set locked_at=null,locked_by=null,last_error=$2,updated_at=now(),
          ${due}=now()+interval '30 minutes',send_failures=send_failures+$3,

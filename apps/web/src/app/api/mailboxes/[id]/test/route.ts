@@ -17,12 +17,18 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
       return Response.json({ error: 'Caixa não encontrada.' }, { status: 404 });
     }
 
-    const creds = decryptJson<MailboxCredentials>(mb.credentials_enc);
+    let creds: MailboxCredentials;
+    try {
+      creds = decryptJson<MailboxCredentials>(mb.credentials_enc);
+    } catch {
+      return Response.json({ ok: false, error: 'Não foi possível ler a senha salva. Digite-a de novo em Editar.' });
+    }
     await assertPublicMailHost(creds.smtpHost);
     const result = await testSmtpCredentials(creds);
 
     await query(
       `update mailboxes set last_error = $2, updated_at = now(),
+         send_retry_at = case when $2::text is null then null else send_retry_at end,
          status = case when status='error' and $2::text is null then
            case when sent_total>0 or warmup_started_at<=now()-interval '14 days' then 'ready' else 'warming' end
            else status end

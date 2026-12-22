@@ -25,7 +25,13 @@ export async function updateOrgSettings(
   organizationId: string,
   patch: Partial<OrganizationIntegrationSettings>,
 ): Promise<OrganizationIntegrationSettings> {
-  const current = await getOrgSettings(organizationId);
+  const res = await query<{ settings_enc: string | null }>(
+    `select settings_enc from organizations where id = $1`,
+    [organizationId],
+  );
+  const enc = res.rows[0]?.settings_enc;
+  // Fails when the encryption key changed. Saving over it would erase the other settings.
+  const current = enc ? decryptJson<OrganizationIntegrationSettings>(enc) : {};
   const merged: OrganizationIntegrationSettings = { ...current };
 
   for (const [k, v] of Object.entries(patch) as Array<

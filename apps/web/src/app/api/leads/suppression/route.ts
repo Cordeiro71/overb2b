@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { extractDomainFromEmail, query, withTransaction } from '@overb2b/core';
+import { blockAddress, query, withTransaction } from '@overb2b/core';
 import { handleApiError, requireSession } from '@/lib/auth';
 
 const addSuppressionSchema = z.object({
@@ -32,23 +32,13 @@ export async function POST(req: Request) {
     const session = await requireSession();
     const body = addSuppressionSchema.parse(await req.json());
     const email = body.email.trim().toLowerCase();
-    const domain = extractDomainFromEmail(email);
 
     const result = await withTransaction(async (tx) => {
       const scope = body.clientId ?? null;
       if (scope && !(await tx.query('select 1 from clients where organization_id=$1 and id=$2',
         [session.organizationId, scope])).rowCount) return null;
-      const res = await tx.query(
-        `insert into suppression_list (organization_id, client_id, email, domain, reason)
-         values ($1,$2,$3,$4,$5) on conflict do nothing returning *`,
-        [session.organizationId, scope, email, domain, body.reason],
-      );
-      await tx.query(
-        `update leads set status='unsubscribed',updated_at=now()
-         where organization_id=$1 and lower(email)=$2 and ($3::bigint is null or client_id=$3)`,
-        [session.organizationId,email,scope],
-      );
-      return res.rows[0] ?? {email};
+      await blockAddress(tx, session.organizationId, scope, email, body.reason === 'hard_bounce', body.reason);
+      return { email };
     });
     if (!result) return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     return Response.json({ item: result }, { status: 201 });

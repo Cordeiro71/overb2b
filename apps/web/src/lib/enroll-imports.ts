@@ -4,6 +4,12 @@ import { withTransaction } from '@overb2b/core';
 export async function enrollImports(org: string, leadIds: string[]) {
   if (!leadIds.length) return;
   await withTransaction(async (tx) => {
+    // The same order as the manual enrollment. Two at once would put a contact twice in the flow.
+    await tx.query(
+      `select id from automations where organization_id=$1 and status='active' and trigger_kind='lead_imported'
+       order by id for update`,
+      [org],
+    );
     await tx.query(
       'select id from leads where organization_id=$1 and id=any($2::bigint[]) order by id for update',
       [org, leadIds],
@@ -19,7 +25,8 @@ export async function enrollImports(org: string, leadIds: string[]) {
            and exists (
              select 1 from jsonb_array_elements(a.definition->'nodes') n
              where n->>'type'='trigger'
-               and coalesce(n#>>'{data,trigger,mxFilter}','all') in ('all',l.mx_provider)
+               and (coalesce(n#>>'{data,trigger,mxFilter}','all') in ('all',l.mx_provider)
+                 or n#>>'{data,trigger,mxFilter}'='other' and coalesce(l.mx_provider,'') not in ('google','microsoft'))
            )
            and not exists (select 1 from automation_runs r where r.automation_id=a.id and r.lead_id=l.id)
          returning automation_id

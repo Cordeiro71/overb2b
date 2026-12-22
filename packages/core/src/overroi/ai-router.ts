@@ -365,52 +365,25 @@ export async function runRoutedAiCompletion(input: {
     };
 
     const text = (payload.choices?.[0]?.message?.content || '').trim();
-    if (!text) {
-      return {
-        ok: false,
-        text: '',
-        engine: 'heuristic',
-        provider: route.provider,
-        model,
-        inputTokens: 0,
-        outputTokens: 0,
-        costUsdMicros: 0,
-        chargedCredits: null,
-      };
-    }
-
     const actualModel = payload.model || model;
     const inputTokens = Math.max(0, Number(payload.usage?.prompt_tokens) || 0);
     const outputTokens = Math.max(0, Number(payload.usage?.completion_tokens) || 0);
     const costUsdMicros = calculateAiCostMicros(actualModel, inputTokens, outputTokens, payload.usage);
 
-    // 3. Report real USD micro cost to OverRoi ID for credit deduction
+    // 3. Record the use first, so a charge that fails can be tried again with the same key.
     const idempotencyKey = ctx.idempotencyKey || `overb2b:${input.kind}:${randomUUID()}`;
     const effectivePayerSub = access.payerSub || ctx.payerSub || null;
+    const chargeable = Boolean(cfg.entitlementsEnabled && effectivePayerSub && costUsdMicros > 0);
     let chargedCredits: number | null = null;
 
-    if (cfg.entitlementsEnabled && effectivePayerSub && costUsdMicros > 0) {
-      const charge = await chargeOverRoiAiUsage({
-        payerSub: effectivePayerSub,
-        actorSub: ctx.actorSub,
-        costUsdMicros,
-        model: actualModel,
-        kind: input.kind,
-        inputTokens,
-        outputTokens,
-        idempotencyKey,
-      });
-      chargedCredits = charge ? charge.chargedCredits : null;
-    }
-
-    // 4. Audit log in Postgres (best-effort)
     if (ctx.organizationId) {
       try {
         await query(
           `insert into ai_usage_logs (
              organization_id, client_id, payer_sub, actor_sub, kind, provider, model, source,
-             input_tokens, output_tokens, cost_usd_micros, charged_credits, idempotency_key
-           ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+             input_tokens, output_tokens, cost_usd_micros, charge_pending, idempotency_key
+           ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+           on conflict (idempotency_key) do nothing`,
           [
             ctx.organizationId,
             ctx.clientId ?? null,
@@ -423,13 +396,46 @@ export async function runRoutedAiCompletion(input: {
             inputTokens,
             outputTokens,
             costUsdMicros,
-            chargedCredits,
+            chargeable,
             idempotencyKey,
           ],
         );
-      } catch {
-        // Non-fatal: do not lose AI output if audit insert fails
+      } catch (err) {
+        // The answer is still useful, but a cost nobody sees must at least reach the log.
+        console.error('[OverRoiAI] Uso de IA não registrado:', err instanceof Error ? err.message : err);
       }
+    }
+
+    // 4. Report the real cost to OverRoi ID for the credit deduction
+    if (chargeable) {
+      const charge = await chargeOverRoiAiUsage({
+        payerSub: effectivePayerSub!,
+        actorSub: ctx.actorSub,
+        costUsdMicros,
+        model: actualModel,
+        kind: input.kind,
+        inputTokens,
+        outputTokens,
+        idempotencyKey,
+      });
+      if (charge) {
+        chargedCredits = charge.chargedCredits;
+        await settleCharge(idempotencyKey, chargedCredits);
+      }
+    }
+
+    if (!text) {
+      return {
+        ok: false,
+        text: '',
+        engine: 'heuristic',
+        provider: route.provider,
+        model: actualModel,
+        inputTokens,
+        outputTokens,
+        costUsdMicros,
+        chargedCredits,
+      };
     }
 
     return {
@@ -458,4 +464,49 @@ export async function runRoutedAiCompletion(input: {
       chargedCredits: null,
     };
   }
+}
+
+async function settleCharge(idempotencyKey: string, credits: number): Promise<void> {
+  await query(
+    'update ai_usage_logs set charged_credits=$2,charge_pending=false where idempotency_key=$1',
+    [idempotencyKey, Math.round(credits) || 0],
+  ).catch(() => {});
+}
+
+/** Charges again what OverRoi ID could not confirm. The key is the same, so nothing is charged twice. */
+export async function retryPendingAiCharges(limit = 20): Promise<number> {
+  const { rows } = await query<{
+    payer_sub: string;
+    actor_sub: string | null;
+    cost_usd_micros: number;
+    model: string;
+    kind: string;
+    input_tokens: number;
+    output_tokens: number;
+    idempotency_key: string;
+  }>(
+    `select payer_sub,actor_sub,cost_usd_micros,model,kind,input_tokens,output_tokens,idempotency_key
+     from ai_usage_logs where charge_pending and payer_sub is not null
+       and created_at between now()-interval '7 days' and now()-interval '2 minutes'
+     order by created_at limit $1`,
+    [limit],
+  );
+  let settled = 0;
+  for (const row of rows) {
+    const charge = await chargeOverRoiAiUsage({
+      payerSub: row.payer_sub,
+      actorSub: row.actor_sub,
+      costUsdMicros: row.cost_usd_micros,
+      model: row.model,
+      kind: row.kind,
+      inputTokens: row.input_tokens,
+      outputTokens: row.output_tokens,
+      idempotencyKey: row.idempotency_key,
+    });
+    // OverRoi ID is away. The rest would fail too.
+    if (!charge) break;
+    await settleCharge(row.idempotency_key, charge.chargedCredits);
+    settled += 1;
+  }
+  return settled;
 }

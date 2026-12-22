@@ -104,13 +104,18 @@ export default function MailboxesPage() {
   useEffect(() => {
     const url = new URL(window.location.href);
     if (url.searchParams.get('connect') === '1') {
-      setConnectOpen(true);
+      if (canManage) setConnectOpen(true);
       url.searchParams.delete('connect');
       window.history.replaceState(null, '', url);
     }
-  }, []);
+  }, [canManage]);
 
   const [connectOpen, setConnectOpen] = useState(false);
+  const external = data?.managedWarmup;
+  useEffect(() => {
+    // The window may open by link before the answer arrives.
+    if (external) setForm((f) => ({ ...f, warmupMode: 'external' }));
+  }, [external]);
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -209,6 +214,8 @@ export default function MailboxesPage() {
       } else {
         setToast({ type: 'err', text: data.error || 'Falha na checagem DNS' });
       }
+    } catch {
+      setToast({ type: 'err', text: 'Falha de conexão. Tente novamente.' });
     } finally {
       setBusyId(null);
     }
@@ -222,9 +229,11 @@ export default function MailboxesPage() {
       if (data.ok) {
         setToast({ type: 'ok', text: 'Conexão SMTP autenticada com sucesso!' });
       } else {
-        setToast({ type: 'err', text: `Falha SMTP: ${data.error}` });
+        setToast({ type: 'err', text: `Falha SMTP: ${data.error || 'tente novamente.'}` });
       }
       await load();
+    } catch {
+      setToast({ type: 'err', text: 'Falha de conexão. Tente novamente.' });
     } finally {
       setBusyId(null);
     }
@@ -545,7 +554,7 @@ export default function MailboxesPage() {
                 className="w-full border border-rule px-3 py-2 text-sm"
               >
                 <option value="">Compartilhada entre clientes</option>
-                {clients.map((c) => (
+                {clients.filter((c) => c.status === 'active').map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>

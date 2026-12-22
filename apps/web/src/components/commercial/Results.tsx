@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import Link from 'next/link';
+import { readCsv } from '@/lib/read-csv';
 import { ChooseClient, Save, request, useLoad, money, link, date } from './common';
 type Results = {
   weeks: { items: number; acted: number; reviewed: number; useful: number }[];
@@ -90,7 +91,7 @@ export function EventsFile({
             submit={async (f) => {
               const file = input || (f.get('file') as File);
               if (file.size > 2000000) throw Error('O limite é de 2 MB.');
-              const csv = await file.text();
+              const csv = await readCsv(file);
               set({ ...(await request<Batch>(client, { action: 'outcomes', csv, apply: false })), csv });
             }}
           >

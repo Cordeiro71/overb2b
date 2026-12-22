@@ -93,6 +93,20 @@ export function Pending({ changed }: { changed: () => void }) {
       {waiting.map((d) => (
         <div key={d.id} className="bg-soft p-4">
           <Nameservers domain={d} changed={reload} />
+          {!d.used && (
+            <button
+              type="button"
+              className="mt-3 text-xs text-danger"
+              onClick={async () => {
+                if (!confirm('Remover ' + d.name + ' da preparação?')) return;
+                fail('');
+                await send('/api/infra/domains?id=' + d.id, 'DELETE').catch((e: Error) => fail(e.message));
+                await reload();
+              }}
+            >
+              Remover domínio
+            </button>
+          )}
         </div>
       ))}
       {error && (

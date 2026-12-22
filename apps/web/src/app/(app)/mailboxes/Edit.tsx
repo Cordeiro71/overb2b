@@ -39,7 +39,7 @@ export function EditMailbox({
   saved: (message: string, ok: boolean) => void;
 }) {
   const { clients } = useClientScope();
-  const { data, error: failed } = useData<{ connection: Connection | null }>('/api/mailboxes/' + m.id);
+  const { data, error: failed, reload } = useData<{ connection: Connection | null }>('/api/mailboxes/' + m.id);
   const [error, fail] = useState('');
   const [busy, wait] = useState(false);
   const stopped = m.status === 'disabled';
@@ -87,8 +87,13 @@ export function EditMailbox({
           credentials: changed ? next : undefined,
         },
       );
+      // The next opening must start from what is saved now.
+      await reload();
       if (result.connection && !result.connection.ok) {
-        saved(m.email + ' salva, mas o acesso foi recusado: ' + result.connection.error, false);
+        saved(
+          m.email + ' salva, mas o novo acesso foi recusado e o anterior continua: ' + result.connection.error,
+          false,
+        );
       } else saved(m.email + ' atualizada.' + (result.connection ? ' Acesso confirmado.' : ''), true);
     } catch (e) {
       fail((e as Error).message);
@@ -102,7 +107,7 @@ export function EditMailbox({
       {failed && <p className="text-sm text-danger">{failed}</p>}
       {!data && !failed && <p className="text-sm text-muted">Carregando…</p>}
       {data && (
-        <form className="space-y-5 text-sm" onSubmit={save}>
+        <form key={JSON.stringify(data.connection)} className="space-y-5 text-sm" onSubmit={save}>
           <div className="grid gap-4 sm:grid-cols-2">
             <label>
               Nome de exibição
@@ -171,8 +176,10 @@ export function EditMailbox({
             )}
           </div>
           {data.connection ? (
-            <details>
-              <summary className="cursor-pointer">Servidores · {data.connection.smtpHost}</summary>
+            <details open={!data.connection.smtpHost}>
+              <summary className="cursor-pointer">
+                Servidores · {data.connection.smtpHost || 'preencha de novo'}
+              </summary>
               <div className="mt-3 grid gap-4 sm:grid-cols-[1fr_7rem]">
                 <label>
                   SMTP

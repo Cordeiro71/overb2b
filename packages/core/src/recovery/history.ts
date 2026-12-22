@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { isOptOut } from './signals.js';
 import { analyzeInboundEmail } from '../email/bounce.js';
+import { storableText } from '../email/threading.js';
 
 export type HistoryEntry = {
   email: string;
@@ -103,8 +104,8 @@ export async function stageHistory(tx: PoolClient, job: HistoryJob, entries: His
   const payload = entries.flatMap((row) => {
     if (!Number.isFinite(row.date.getTime()) || row.date < job.since_at || row.date > job.until_at)
       return [];
-    const body = row.body.replaceAll('\0', '').trim().slice(0, 12000);
-    const subject = row.subject.replaceAll('\0', '').slice(0, 500);
+    const body = storableText(row.body.trim().slice(0, 12000));
+    const subject = storableText(row.subject.slice(0, 500));
     const inbound = row.direction === 'inbound';
     const analysis = analyzeInboundEmail({ subject, bodyText: body, fromEmail: row.email });
     if (!body || (inbound && analysis.isBounce && !isOptOut(body))) return [];
@@ -114,6 +115,9 @@ export async function stageHistory(tx: PoolClient, job: HistoryJob, entries: His
     return [
       {
         ...row,
+        // The database refuses this character, and one message would stop the whole import.
+        messageId: row.messageId && storableText(row.messageId),
+        inReplyTo: row.inReplyTo && storableText(row.inReplyTo),
         body,
         subject,
         fingerprint,

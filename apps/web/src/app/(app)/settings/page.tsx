@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { OverRoiIdButton } from '@overroi/id-sdk/react';
 import '@overroi/id-sdk/assets/button.css';
+import { useClientScope } from '@/components/ClientContext';
 import { Badge } from '@/components/ui';
 import { PlanSection } from './Plan';
 import { TeamSection } from './Team';
@@ -76,6 +77,9 @@ function SettingsContent() {
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [orgName, setOrgName] = useState('');
   const [defaultWebhookUrl, setDefaultWebhookUrl] = useState('');
+  const { refreshClients } = useClientScope();
+  // What was typed and not saved survives a reload of the page data.
+  const touched = React.useRef(new Set<'name' | 'webhook'>());
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [savedMsg, setSavedMsg] = useState('');
@@ -121,8 +125,8 @@ function SettingsContent() {
       const json: SettingsPayload = await settings.json();
       if (signal.aborted) return;
       setData(json);
-      setOrgName(json.organization?.name || '');
-      setDefaultWebhookUrl(json.defaultWebhookUrl || '');
+      if (!touched.current.has('name')) setOrgName(json.organization?.name || '');
+      if (!touched.current.has('webhook')) setDefaultWebhookUrl(json.defaultWebhookUrl || '');
     } catch {
       if (!signal.aborted) setErrorMsg('Não foi possível carregar as configurações.');
     }
@@ -160,7 +164,9 @@ function SettingsContent() {
       } else {
         setSavedMsg('Pagador da equipe OverRoi ID sincronizado na organização!');
       }
-      await load();
+      await Promise.all([load(), refreshClients()]);
+    } catch {
+      setErrorMsg('Falha de conexão. Tente novamente.');
     } finally {
       setSyncing(false);
     }
@@ -183,8 +189,11 @@ function SettingsContent() {
         return;
       }
 
+      touched.current.clear();
       setSavedMsg('Configurações salvas.');
       await load();
+    } catch {
+      setErrorMsg('Falha de conexão. Tente novamente.');
     } finally {
       setSaving(false);
     }
@@ -346,7 +355,7 @@ function SettingsContent() {
         </dl>
 
         {/* Teams & Agency Sync Section */}
-        {workspace?.linked && (workspace.teamEnabled || workspace.agencyEnabled) && (
+        {data.canManage && workspace?.linked && (workspace.teamEnabled || workspace.agencyEnabled) && (
           <div className="grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
             <div className="border border-line bg-canvas/50 p-3.5 space-y-2">
               <div className="flex items-center justify-between">
@@ -419,7 +428,10 @@ function SettingsContent() {
                 <input
                   id="nome-da-organizacao"
                   value={orgName}
-                  onChange={(e) => setOrgName(e.target.value)}
+                  onChange={(e) => {
+                    touched.current.add('name');
+                    setOrgName(e.target.value);
+                  }}
                   className="w-full border border-rule px-3 py-2 text-sm"
                 />
               </div>
@@ -433,7 +445,10 @@ function SettingsContent() {
                 type="url"
                 id="lead-webhook"
                 value={defaultWebhookUrl}
-                onChange={(e) => setDefaultWebhookUrl(e.target.value)}
+                onChange={(e) => {
+                  touched.current.add('webhook');
+                  setDefaultWebhookUrl(e.target.value);
+                }}
                 placeholder="https://seusistema.com.br/webhook"
                 className="w-full border border-rule px-3 py-2 text-sm"
               />

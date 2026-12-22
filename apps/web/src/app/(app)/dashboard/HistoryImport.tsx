@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { Modal } from '@/components/ui';
+import { readCsv } from '@/lib/read-csv';
 
 type Box = { recovery_paused: boolean; id: string; name: string; client_id: string; email: string };
 type Job = Box & {
@@ -52,7 +53,7 @@ export default function HistoryImport({
       setError('Selecione um CSV de até 1 MB.');
       return;
     }
-    const line = (await input.text()).split(/[\r\n]/, 1)[0];
+    const line = (await readCsv(input)).split(/[\r\n]/, 1)[0];
     const names = line.split(line.includes(';') ? ';' : ',').map((n) => n.trim().replace(/^"|"$/g, ''));
     if (names.length < 5 || names.length > 100) {
       setError('Selecione um arquivo com 5 a 100 colunas.');
@@ -118,7 +119,7 @@ export default function HistoryImport({
                 days,
                 includeSent,
                 mapping: source === 'csv' ? mapping : undefined,
-                csv: source === 'csv' ? await file!.text() : undefined,
+                csv: source === 'csv' ? await readCsv(file!) : undefined,
               }
             : { id };
       const response = await fetch(endpoint, {
@@ -298,7 +299,7 @@ export default function HistoryImport({
                       aria-label="Arquivo CSV"
                       type="file"
                       accept=".csv,text/csv"
-                      required
+                      required={!file}
                       onChange={(e) => void pick(e.target.files?.[0])}
                     />
                     {file && (
