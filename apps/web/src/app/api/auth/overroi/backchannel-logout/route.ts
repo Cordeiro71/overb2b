@@ -9,7 +9,7 @@ let cachedJwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
 function getJwks(issuer: string) {
   if (!cachedJwks || cachedJwksIssuer !== issuer) {
-    cachedJwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
+    cachedJwks = createRemoteJWKSet(new URL(`${issuer}/oidc/jwks`));
     cachedJwksIssuer = issuer;
   }
   return cachedJwks;
