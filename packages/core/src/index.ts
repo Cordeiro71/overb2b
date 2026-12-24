@@ -5,6 +5,7 @@ export * from './security/password.js';
 export * from './security/jwt.js';
 export * from './security/ssrf.js';
 export * from './overroi/config.js';
+export * from './overroi/logout.js';
 export * from './overroi/ai-cost.js';
 export * from './overroi/client.js';
 export * from './overroi/plan.js';
