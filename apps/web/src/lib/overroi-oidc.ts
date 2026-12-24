@@ -15,47 +15,88 @@ export function getOidcSealingKey(): Uint8Array {
   return new Uint8Array(digest);
 }
 
-// Só a leitura pública de descoberta pode ser repetida. O sinal original mantém
-// o prazo total de 6 s, inclusive se a primeira tentativa já consumiu parte dele.
+const DISCOVERY_ATTEMPT_MS = 3_000;
+const DISCOVERY_MAX_BYTES = 65_536; // Mesmo limite de leitura do SDK.
+
+// fetch resolve ao chegar o cabeçalho. Inclua o corpo no prazo da primeira
+// tentativa sem entregar ao SDK um documento parcial ou ler sem limite.
+async function readDiscovery(response: Response): Promise<Response> {
+  if (response.status !== 200 || !response.body) return response;
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(DISCOVERY_MAX_BYTES);
+  let size = 0;
+  try {
+    if (Number(response.headers.get('content-length')) > bytes.length) {
+      throw new RangeError('Descoberta OIDC grande demais');
+    }
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (size + value.byteLength > bytes.length) throw new RangeError('Descoberta OIDC grande demais');
+      bytes.set(value, size);
+      size += value.byteLength;
+    }
+    return new Response(bytes.subarray(0, size));
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+// Só repete o GET da descoberta. O sinal do SDK limita a soma das tentativas.
 const fetchOidc: typeof fetch = async (input, init) => {
   if (typeof input !== 'string' || !input.endsWith('/.well-known/openid-configuration') ||
       (init?.method ?? 'GET') !== 'GET') {
     return fetch(input, init);
   }
 
+  const attempt = () => {
+    const limit = AbortSignal.timeout(DISCOVERY_ATTEMPT_MS);
+    return init?.signal ? AbortSignal.any([init.signal, limit]) : limit;
+  };
+  const signal = attempt();
   try {
-    const response = await fetch(input, init);
+    const response = await fetch(input, { ...init, signal });
     if (![502, 503, 504].includes(response.status) || response.headers.has('retry-after')) {
-      return response;
+      return await readDiscovery(response);
     }
     await response.body?.cancel();
   } catch (error) {
     const cause = error instanceof Error ? error.cause : null;
-    if (!cause || typeof cause !== 'object' || !('code' in cause) ||
-        !['ECONNRESET', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_SOCKET'].includes(String(cause.code))) {
-      throw error;
-    }
+    const transient = cause && typeof cause === 'object' && 'code' in cause &&
+      ['ECONNRESET', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_SOCKET'].includes(String(cause.code));
+    if (!signal.aborted && !transient) throw error;
   }
-  const timeout = AbortSignal.timeout(1500);
-  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-  return fetch(input, { ...init, signal });
+  init?.signal?.throwIfAborted();
+  return fetch(input, { ...init, signal: attempt() });
+};
+
+// As rotas Next podem carregar módulos separados no mesmo processo. Uma
+// única entrada por processo, sem armazenar requisições, cookies ou transações.
+const runtime = globalThis as typeof globalThis & {
+  overb2bOidc?: { key: string; client: OverRoiOidcClient };
 };
 
 export function getOverRoiOidcClient(): OverRoiOidcClient | null {
   const cfg = getOverRoiConfig();
   if (!cfg.oidcEnabled || !hasOverRoiServerCredentials(cfg)) {
+    delete runtime.overb2bOidc;
     return null;
   }
 
-  return createOverRoiOidc({
+  const options = {
     issuer: cfg.idUrl,
     clientId: cfg.clientId,
     clientSecret: cfg.clientSecret,
     redirectUri: cfg.oidcRedirectUri,
     scope: 'openid email profile',
     timeoutMs: 6_000,
-    fetch: fetchOidc,
-  });
+  };
+  const key = createHash('sha256').update(JSON.stringify(options)).digest('hex');
+  if (runtime.overb2bOidc?.key === key) return runtime.overb2bOidc.client;
+
+  const client = createOverRoiOidc({ ...options, fetch: fetchOidc });
+  runtime.overb2bOidc = { key, client };
+  return client;
 }
 
 export function isSecureCookieEnv(): boolean {
