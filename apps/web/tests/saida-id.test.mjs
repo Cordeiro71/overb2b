@@ -17,7 +17,7 @@ function load(file, imports) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   });
   const exports = {};
-  runInThisContext('(function(exports,require){' + outputText + '\n})', { filename: file })(
+  runInThisContext('(function(exports,require){' + outputText + '\n})', { filename: String(file) })(
     exports, (name) => {
       assert.ok(Object.hasOwn(imports, name), name);
       return imports[name];
