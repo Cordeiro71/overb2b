@@ -22,7 +22,7 @@ export async function ensureDbReady(): Promise<void> {
   await migrationsPromise;
 }
 
-export async function getSession(): Promise<SessionPayload | null> {
+async function readSessionCookie(): Promise<SessionPayload | null> {
   const store = await cookies();
   const token = store.get(SESSION_COOKIE_NAME)?.value;
   if (!token) return null;
@@ -34,7 +34,7 @@ export async function getSession(): Promise<SessionPayload | null> {
  * and `session_version` matches (ensuring OverRoi ID back-channel logout takes effect immediately).
  */
 export async function getVerifiedSession(): Promise<SessionPayload | null> {
-  const session = await getSession();
+  const session = await readSessionCookie();
   if (!session) return null;
 
   await ensureDbReady();
@@ -67,6 +67,9 @@ export async function getVerifiedSession(): Promise<SessionPayload | null> {
     sessionVersion: row.session_version,
   };
 }
+
+// All consumers, including /me and the login redirects, must respect revocation.
+export { getVerifiedSession as getSession };
 
 /** An error whose message was written for the person using the app. */
 export class HttpError extends Error {
