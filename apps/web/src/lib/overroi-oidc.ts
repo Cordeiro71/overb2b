@@ -15,6 +15,32 @@ export function getOidcSealingKey(): Uint8Array {
   return new Uint8Array(digest);
 }
 
+// Só a leitura pública de descoberta pode ser repetida. O sinal original mantém
+// o prazo total de 6 s, inclusive se a primeira tentativa já consumiu parte dele.
+const fetchOidc: typeof fetch = async (input, init) => {
+  if (typeof input !== 'string' || !input.endsWith('/.well-known/openid-configuration') ||
+      (init?.method ?? 'GET') !== 'GET') {
+    return fetch(input, init);
+  }
+
+  try {
+    const response = await fetch(input, init);
+    if (![502, 503, 504].includes(response.status) || response.headers.has('retry-after')) {
+      return response;
+    }
+    await response.body?.cancel();
+  } catch (error) {
+    const cause = error instanceof Error ? error.cause : null;
+    if (!cause || typeof cause !== 'object' || !('code' in cause) ||
+        !['ECONNRESET', 'EAI_AGAIN', 'ECONNREFUSED', 'UND_ERR_SOCKET'].includes(String(cause.code))) {
+      throw error;
+    }
+  }
+  const timeout = AbortSignal.timeout(1500);
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+  return fetch(input, { ...init, signal });
+};
+
 export function getOverRoiOidcClient(): OverRoiOidcClient | null {
   const cfg = getOverRoiConfig();
   if (!cfg.oidcEnabled || !hasOverRoiServerCredentials(cfg)) {
@@ -28,6 +54,7 @@ export function getOverRoiOidcClient(): OverRoiOidcClient | null {
     redirectUri: cfg.oidcRedirectUri,
     scope: 'openid email profile',
     timeoutMs: 6_000,
+    fetch: fetchOidc,
   });
 }
 

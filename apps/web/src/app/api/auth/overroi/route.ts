@@ -23,14 +23,14 @@ export async function GET(req: Request) {
   }
 
   if (!hasOverRoiServerCredentials(cfg)) {
-    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', req.url), {
+    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', cfg.appUrl), {
       status: 303,
     });
   }
 
   const oidc = getOverRoiOidcClient();
   if (!oidc) {
-    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', req.url), {
+    return NextResponse.redirect(new URL('/login?overroi_error=not_configured', cfg.appUrl), {
       status: 303,
     });
   }
@@ -73,7 +73,7 @@ export async function GET(req: Request) {
     return NextResponse.redirect(url, { status: 303 });
   } catch (err) {
     console.error('[OverRoi OIDC] Falha ao iniciar login:', err instanceof Error ? err.message : err);
-    return NextResponse.redirect(new URL('/login?overroi_error=unavailable', req.url), {
+    return NextResponse.redirect(new URL('/login?overroi_error=unavailable', cfg.appUrl), {
       status: 303,
     });
   }
