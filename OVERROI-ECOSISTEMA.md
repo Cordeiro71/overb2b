@@ -3,7 +3,7 @@
 O **OverB2B** é um aplicativo nativo de primeira classe do ecossistema **OverRoi**:
 
 - **Pacotes oficiais vendados (hash conferido com `overroi-ecossistema/ecosystem/packages.json`):**
-  - `@overroi/id-sdk@0.7.6` (`vendor/overroi-id-sdk-0.7.6.tgz`)
+  - `@overroi/id-sdk@0.7.7` (`vendor/overroi-id-sdk-0.7.7.tgz`)
   - `@overroi/connect@0.7.3` (`vendor/overroi-connect-0.7.3.tgz`)
 - **Login SSO OIDC + Cadastro + Vínculo:** botão oficial `<OverRoiIdButton />` renderizado via SSR em `/login`, `/register` e no fluxo de vínculo `/api/auth/overroi/link` em **Configurações**. Usa PKCE S256, `state`, `nonce`, JWKS RS256, vínculo estrito por `overroi_sub` e zero elevação via `overroi_admin`.
 - **Roteamento Central de IA pelo Cofre do OverRoi ID:** lê `GET /api/v1/ai/keys` (cache em memória + fallback stale), chama OpenRouter / provedor do Cofre com `usage: { include: true }`, calcula custo exato em micros de dólar (incluindo BYOK `upstream_inference_cost`), verifica saldo (`hasCredits` / `payerSub`) e cobra via `POST /api/v1/ai/charge` gravando em `ai_usage_logs`.
