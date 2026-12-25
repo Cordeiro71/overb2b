@@ -21,25 +21,25 @@ import {
 export async function GET(req: Request) {
   const cfg = getOverRoiConfig();
   if (!cfg.oidcEnabled) {
-    return NextResponse.redirect(new URL('/settings?overroi_error=disabled', req.url), {
+    return NextResponse.redirect(new URL('/settings?overroi_error=disabled', cfg.appUrl), {
       status: 303,
     });
   }
 
   const session = await getVerifiedSession();
   if (!session) {
-    return NextResponse.redirect(new URL('/login?next=/settings', req.url), { status: 303 });
+    return NextResponse.redirect(new URL('/login?next=/settings', cfg.appUrl), { status: 303 });
   }
 
   if (!hasOverRoiServerCredentials(cfg)) {
-    return NextResponse.redirect(new URL('/settings?overroi_error=not_configured', req.url), {
+    return NextResponse.redirect(new URL('/settings?overroi_error=not_configured', cfg.appUrl), {
       status: 303,
     });
   }
 
   const oidc = getOverRoiOidcClient();
   if (!oidc) {
-    return NextResponse.redirect(new URL('/settings?overroi_error=not_configured', req.url), {
+    return NextResponse.redirect(new URL('/settings?overroi_error=not_configured', cfg.appUrl), {
       status: 303,
     });
   }
@@ -85,7 +85,7 @@ export async function GET(req: Request) {
     return NextResponse.redirect(url, { status: 303 });
   } catch (err) {
     console.error('[OverRoi OIDC Link] Falha ao iniciar vínculo:', err instanceof Error ? err.message : err);
-    return NextResponse.redirect(new URL('/settings?overroi_error=unavailable', req.url), {
+    return NextResponse.redirect(new URL('/settings?overroi_error=unavailable', cfg.appUrl), {
       status: 303,
     });
   }
