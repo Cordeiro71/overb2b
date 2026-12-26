@@ -2,7 +2,7 @@ import { commercialTick } from './commercial.js';
 import { processHistoryBatch } from './history.js';
 import http from 'node:http';
 import { Queue, Worker } from 'bullmq';
-import { closePool, recheckPendingDomains, runMigrations } from '@overb2b/core';
+import { closePool, query, recheckPendingDomains, runMigrations } from '@overb2b/core';
 import { processDueCampaignSends, runMailboxMaintenance } from './campaign-scheduler.js';
 import { processDueAutomationRuns } from './automation-engine.js';
 import { syncAllActiveMailboxesImap } from './imap-sync.js';
@@ -82,6 +82,12 @@ async function start(): Promise<void> {
           return commercialTick();
         case 'infra-tick':
           return infraTick();
+        case 'expire-first-tests':
+          if ((await query("select to_regclass('first_delivery') as present")).rows[0]?.present)
+            await query(`delete from first_delivery where attempt in (
+              select attempt from first_delivery where sent_at <= now() - interval '7 days'
+              order by sent_at limit 2000 for update skip locked)`);
+          return;
         case 'dns-recheck':
           return recheckPendingDomains();
         case 'history-import': return processHistoryBatch();
@@ -125,6 +131,7 @@ async function start(): Promise<void> {
 
   await engineQueue.upsertJobScheduler('commercial-schedule', { every: 60_000 }, { name: 'commercial-tick' });
   await engineQueue.upsertJobScheduler('infra-schedule', { every: 60_000 }, { name: 'infra-tick' });
+  await engineQueue.upsertJobScheduler('expire-first-tests', { every: 600_000 }, { name: 'expire-first-tests' });
   await engineQueue.upsertJobScheduler('dns-recheck-schedule', { every: 60_000 }, { name: 'dns-recheck' });
   await engineQueue.upsertJobScheduler('history-import-schedule',
     { every: 15_000 }, { name: 'history-import' });

@@ -1,0 +1,114 @@
+.guide {
+  container-type: inline-size;
+  margin-bottom: clamp(32px, 5vw, 64px);
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--color-rule);
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.guide :is(button, a) {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
+}
+
+.guide :is(input, select, textarea) {
+  font-size: 1rem;
+}
+
+.header, .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+}
+
+.header {
+  justify-content: space-between;
+  padding: 10px 0;
+  font-size: 0.875rem;
+}
+
+.header h2:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* A fila continua carregada e volta imediatamente quando se recolhe o guia. */
+.guide:has(> div:not([hidden]) > .layout) + [data-today-queue] {
+  display: none;
+}
+
+.link, .help summary {
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 550;
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+}
+.link:hover, .help summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.layout {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  border-top: 1px solid var(--line);
+  padding: clamp(18px, 3cqw, 36px) 0;
+}
+
+.layout > div {
+  max-width: 44rem;
+}
+
+.title {
+  font-size: clamp(1.625rem, 4cqw, 2.375rem);
+  line-height: 1.13;
+  letter-spacing: -0.04em;
+  font-weight: 670;
+}
+
+.help {
+  border-top: 1px solid var(--line);
+  color: var(--color-copy);
+  font-size: 0.875rem;
+}
+
+.help summary {
+  padding: 12px 0;
+}
+
+.letter {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: clamp(16px, 2.5cqw, 32px);
+  border: 1px solid var(--line);
+  background: white;
+  color: var(--color-copy);
+}
+
+.letter p:first-child {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.letter div p:first-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+@container (min-width: 730px) {
+  .layout:has(> aside) {
+    grid-template-columns: minmax(0, 1.35fr) minmax(270px, 1fr);
+    gap: clamp(32px, 6cqw, 88px);
+  }
+}

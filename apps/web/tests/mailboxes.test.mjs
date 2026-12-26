@@ -23,6 +23,7 @@ function setup(fail, org = '17', database) {
   const reject = () => { throw Object.assign(new Error('Resposta privada ' + box.password), { code: 'EAUTH' }); };
   const ensure = (action) => { events.push(action); if (fail === action) reject(); };
   const writes = [];
+  const saved = [];
   class HttpError extends Error {
     constructor(message, status) { super(message); this.status = status; }
   }
@@ -49,7 +50,12 @@ function setup(fail, org = '17', database) {
     } },
     '@overb2b/core': {
       withTransaction: database?.withTransaction,
-      saveMailbox: async () => {
+      organizationPlan: async (_,mode) => {
+        assert.equal(mode,'fresh');
+        return { state: fail === 'none' ? 'none' : 'active', limits:{mailboxes:1} };
+      },
+      saveMailbox: async input => {
+        saved.push(input);
         writes.push('saved');
         return { id: '17', dnsScore: 90 };
       },
@@ -105,7 +111,7 @@ function setup(fail, org = '17', database) {
   adapters['./access'] = database ? load('lib/access') : { reserveMailbox: async () => async () => {} };
   adapters['./smtp-direct'] = adapters['@/lib/smtp-direct'] = load('lib/smtp-direct');
   adapters['@/lib/mailboxes'] = load('lib/mailboxes');
-  return { load, events, writes };
+  return { load, events, writes, saved };
 }
 
 for (const failure of ['smtp', 'imap', 'preauth', 'inbox']) {
@@ -139,6 +145,23 @@ test('sem plano não consulta os servidores', async () => {
   assert.equal((await load('app/api/mailboxes/route').POST(post(box))).status, 402);
   assert.deepEqual(writes, []);
   assert.deepEqual(events, ['plan']);
+});
+
+test('no guia, exige cliente e plano antes de autenticar e preserva o preparo', async () => {
+  const blocked = setup('none');
+  const connect = { ...box, guide:true, clientId:'2', skipWarmupLock:true, warmupMode:'off', isSeedPool:true };
+  assert.equal((await blocked.load('app/api/mailboxes/route').POST(post(connect))).status,402);
+  assert.deepEqual(blocked.events,[]);
+  const {load,saved} = setup();
+  const api = load('app/api/mailboxes/route');
+  assert.equal((await api.POST(post({...connect,clientId:null}))).status,409);
+  assert.equal((await api.POST(post(connect))).status,201);
+  assert.equal(saved.length,1);
+  assert.equal(saved[0].accessChecked,true);
+  assert.equal(saved[0].clientId,'2');
+  assert.equal(saved[0].ready,false);
+  assert.equal(saved[0].warmupMode,'native');
+  assert.equal(saved[0].isSeedPool,false);
 });
 
 test('servidor inválido é recusado antes de apresentar credenciais', async () => {

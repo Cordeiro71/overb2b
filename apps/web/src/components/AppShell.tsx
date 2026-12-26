@@ -13,6 +13,7 @@ import {
   ChartNoAxesColumn,
   Inbox,
   LayoutDashboard,
+  ListChecks,
   LogOut,
   Mail,
   MessageSquarePlus,
@@ -88,7 +89,7 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { ready, clients, selectedClientId, setSelectedClientId } = useClientScope();
+  const { ready, clients, selectedClientId, setSelectedClientId, canManage } = useClientScope();
   // Prepare the page and its data before the click. The destination confirms the data when it opens.
   const [warm, setWarm] = useState(false);
   useEffect(() => {
@@ -220,6 +221,18 @@ export function AppShell({
             ))}
           </section>
         ))}
+        <section>
+          <h2 className="eyebrow">Ajuda</h2>
+          <Link href="/dashboard?primeiros=1" prefetch={false} onClick={(e) => {
+            close();
+            if (pathname !== '/dashboard' || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            window.dispatchEvent(new Event('first-steps:open'));
+          }}>
+            <ListChecks size={17} />
+            Primeiros passos
+          </Link>
+        </section>
       </nav>
       <a className="feedback" href={suggestionsUrl} target="_blank" rel="noopener noreferrer">
         <MessageSquarePlus size={16} /> Sugestões <ArrowUpRight size={14} className="ml-auto" />
@@ -345,8 +358,8 @@ export function AppShell({
         </div>
       </header>
       <main id="conteudo" tabIndex={-1} aria-busy={!ready}>
-        {(plan === 'none' || plan === 'unlinked') && (
-          <p className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-rule bg-soft px-4 py-3 text-sm">
+        {canManage && (plan === 'none' || plan === 'unlinked') && (
+          <p className="mb-6 flex flex-wrap items-center justify-between gap-3 border border-rule bg-soft px-4 py-3 text-sm [&:has(+[data-first-steps])]:hidden">
             {plan === 'unlinked'
               ? 'Vincule a conta ao OverRoi ID para usar o seu plano. Até lá, os envios e a IA ficam parados.'
               : 'Sua conta ainda não tem um plano do OverB2B. Os envios e a IA começam quando você assinar.'}

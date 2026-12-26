@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { ArrowLeft, Inbox, RefreshCw, Search } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { AiCategoryBadge } from '@/components/ui';
@@ -42,7 +43,7 @@ const MORE = [
   { id: 'archived', label: 'Arquivadas' },
 ];
 const EMPTY: Record<string, string> = {
-  replies: 'Nenhuma resposta ainda. Elas aparecem aqui assim que chegarem.',
+  replies: 'As respostas aparecem aqui depois do primeiro envio.',
   unread: 'Tudo lido.',
   returns: 'Nenhum retorno combinado.',
   sent: 'Nenhum envio sem resposta.',
@@ -63,6 +64,7 @@ export default function UniboxPage() {
 }
 
 function InboxView({ client }: { client: string }) {
+  const { canManage } = useClientScope();
   const [category, setCategory] = useState('replies');
   const [text, setText] = useState('');
   const search = useSettled(text.trim(), 300);
@@ -195,6 +197,11 @@ function InboxView({ client }: { client: string }) {
                   ? 'Nenhuma conversa encontrada para esta busca.'
                   : EMPTY[category] || 'Nenhuma conversa neste filtro.'}
               </p>
+              {!canManage && !search && category === 'replies' && (
+                <Link href="/dashboard?primeiros=rascunho" className="btn secondary mt-4">
+                  Preparar rascunho
+                </Link>
+              )}
             </div>
           ) : (
             <>

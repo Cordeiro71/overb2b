@@ -5,6 +5,7 @@ import { sources, useData } from '@/lib/data';
 import Link from 'next/link';
 import { MoreHorizontal, X, RefreshCw } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
+import { FirstSteps } from '@/components/FirstSteps';
 import { Modal } from '@/components/ui';
 import Results from '@/components/commercial/Results';
 import { Evaluate } from '@/components/commercial/common';
@@ -303,7 +304,7 @@ function Queue({ client }: { client: string }) {
     groups.get(item.group)!.push(item);
   }
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-today-queue>
       <header className="flex flex-wrap gap-4 items-center justify-between">
         <h1 className="page-title">Hoje</h1>
         <span className="text-copy text-sm first-letter:uppercase" suppressHydrationWarning>
@@ -577,5 +578,10 @@ export default function Dashboard() {
       setSelectedClientId(params.get('client')!);
     }
   }, [setSelectedClientId]);
-  return <Queue client={selectedClientId} key={selectedClientId} />;
+  return (
+    <>
+      <FirstSteps key={'guide-' + selectedClientId} />
+      <Queue client={selectedClientId} key={selectedClientId} />
+    </>
+  );
 }

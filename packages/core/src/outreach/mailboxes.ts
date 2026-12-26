@@ -16,6 +16,8 @@ export interface NewMailbox {
   warmupMode: 'native' | 'external' | 'off';
   warmupDailyTarget: number;
   warmupRampPerDay: number;
+  /** Apenas após a autenticação de envio e leitura, com o esquema 017 disponível. */
+  accessChecked?: boolean;
   isSeedPool?: boolean;
   managed?: boolean;
   supplierUid?: string | null;
@@ -38,12 +40,12 @@ export async function saveMailbox(box: NewMailbox) {
        organization_id, client_id, email, domain, display_name, provider, mx_group,
        credentials_enc, daily_limit, status, warmup_enabled, warmup_mode,
        warmup_daily_target, warmup_ramp_per_day, is_seed_pool,
-       dns_health, dns_score, managed, supplier_uid, dns_checked_at
+       dns_health, dns_score, managed, supplier_uid, dns_checked_at${box.accessChecked ? ", access_checked_at" : ""}
      ) values (
        $1, $2, $3, $4, $5, $6, $7,
        $8, $9, $10, $11, $12,
        $13, $14, $15,
-       $16::jsonb, $17, $18, $19, now()
+       $16::jsonb, $17, $18, $19, now()${box.accessChecked ? ", now()" : ""}
      )
      on conflict (organization_id, lower(email)) do update set
        client_id=excluded.client_id, display_name=excluded.display_name, provider=excluded.provider,
@@ -54,6 +56,7 @@ export async function saveMailbox(box: NewMailbox) {
        dns_score=excluded.dns_score, supplier_uid=coalesce(excluded.supplier_uid,mailboxes.supplier_uid),
        supplier_cancelled_at=case when excluded.supplier_uid is null then mailboxes.supplier_cancelled_at end,
        paid_until=null, warmup_error=null, warmup_score=null,
+       ${box.accessChecked ? "access_checked_at=now()," : ""}
        dns_checked_at=now(), archived_at=null, warmup_started_at=now(), last_error=null,
        bounce_base_sent=mailboxes.sent_total, bounce_base_bounced=mailboxes.bounced_total, bounce_rate=0, updated_at=now()
        where mailboxes.archived_at is not null

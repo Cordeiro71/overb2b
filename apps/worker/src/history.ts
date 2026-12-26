@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
+import { isFirstTest } from './first-test-mail.js';
 import {
   query,
   withTransaction,
@@ -152,7 +153,7 @@ export async function processHistoryBatch(createReader = reader) {
           if (!m.source || !m.internalDate || !contacts.has(m.uid)) continue;
           received++;
           const mail = await simpleParser(m.source, { skipImageLinks: true, skipTextToHtml: true });
-          if (mail.headers.has('x-overb2b-warmup')) continue;
+          if (mail.headers.has('x-overb2b-warmup') || isFirstTest(mail)) continue;
           entries.push({
             email: contacts.get(m.uid)!,
             date: mail.date || new Date(m.internalDate),

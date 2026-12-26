@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { platformKeys, query } from '@overb2b/core';
+import { organizationPlan, platformKeys, query } from '@overb2b/core';
 import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
 import { connectMailbox, MailboxAccessError, mailboxSchema } from '@/lib/mailboxes';
 import { requireMailbox } from '@/lib/plan';
@@ -65,8 +65,31 @@ export async function POST(req: Request) {
       ).rowCount
     )
       return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
+    if (body.guide) {
+      const { organizationId, userId } = session;
+      if (!body.clientId || !(await query(
+        `select 1 from clients c join organizations o on o.id=c.organization_id
+           join first_clients f on f.client_id=c.id and f.organization_id=c.organization_id
+         where c.id=$1 and c.organization_id=$2 and f.user_id=$3 and c.status='active'
+           and o.overroi_account_status is distinct from 'blocked'`,
+        [body.clientId, organizationId, userId],
+      )).rowCount)
+        return Response.json({ error: 'Selecione um cliente ativo.' }, { status: 409 });
+      const plan = await organizationPlan(organizationId, 'fresh');
+      if (plan.state !== 'active' || plan.limits.mailboxes === 0)
+        return Response.json({ error: 'Confira o acesso às caixas no seu plano.' }, { status: 402 });
+      body.skipWarmupLock = false;
+      body.warmupEnabled = true;
+      body.warmupMode = 'native';
+      body.isSeedPool = false;
+    }
     await requireMailbox(session.organizationId);
     const { mailbox, dnsScore, connection } = await connectMailbox(session.organizationId, body);
+    if (body.guide) await query(
+      `update first_clients set checked_at=coalesce(checked_at,now())
+       where organization_id=$1 and user_id=$2 and client_id=$3`,
+      [session.organizationId, session.userId, body.clientId],
+    );
     return Response.json({ mailbox, dnsScore, connection }, { status: 201 });
   } catch (err) {
     if (err instanceof MailboxAccessError) return err.response();
