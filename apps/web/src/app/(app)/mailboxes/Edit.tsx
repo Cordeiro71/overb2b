@@ -46,7 +46,10 @@ export function EditMailbox({
 
   async function save(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const f = new FormData(e.currentTarget);
+    const password = e.currentTarget.elements.namedItem('password');
+    if (password instanceof HTMLInputElement) password.value = '';
     const text = (key: string) => String(f.get(key) || '').trim();
     const next = {
       smtpHost: text('smtpHost'),
@@ -54,7 +57,8 @@ export function EditMailbox({
       smtpSecure: Number(text('smtpPort')) === 465,
       imapHost: text('imapHost'),
       imapPort: Number(text('imapPort')),
-      imapSecure: Number(text('imapPort')) === 993 || Boolean(data?.connection?.imapSecure),
+      imapSecure: Number(text('imapPort')) === data?.connection?.imapPort
+        ? data.connection.imapSecure : Number(text('imapPort')) !== 143,
       username: text('username'),
       password: String(f.get('password') || ''),
     };
@@ -87,9 +91,7 @@ export function EditMailbox({
           credentials: changed ? next : undefined,
         },
       );
-      if (result.connection && !result.connection.ok) {
-        saved(m.email + ' salva, mas o acesso foi recusado: ' + result.connection.error, false);
-      } else saved(m.email + ' atualizada.' + (result.connection ? ' Acesso confirmado.' : ''), true);
+      saved(m.email + ' atualizada.' + (result.connection ? ' Envio e leitura confirmados.' : ''), true);
     } catch (e) {
       fail((e as Error).message);
     } finally {
@@ -141,8 +143,10 @@ export function EditMailbox({
                     name="password"
                     type="password"
                     autoComplete="new-password"
+                    disabled={busy}
+                    maxLength={400}
                     className={field}
-                    placeholder="Deixe em branco para manter"
+                    placeholder="Obrigatória se mudar o servidor ou usuário"
                   />
                 </label>
                 <label>

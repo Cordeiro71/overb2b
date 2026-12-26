@@ -76,6 +76,7 @@ export class HttpError extends Error {
   constructor(
     message: string,
     readonly status = 400,
+    readonly retryAfter?: number,
   ) {
     super(message);
   }
@@ -158,7 +159,10 @@ export function handleApiError(err: unknown): Response {
   if (err instanceof Error && err.message === 'UNAUTHORIZED') {
     return Response.json({ error: 'Sessão expirada ou não autenticada.' }, { status: 401 });
   }
-  if (err instanceof HttpError) return Response.json({ error: err.message }, { status: err.status });
+  if (err instanceof HttpError) return Response.json({ error: err.message }, {
+    status: err.status,
+    headers: err.retryAfter ? { 'Retry-After': String(err.retryAfter) } : undefined,
+  });
   // Identifiers arrive as text. Postgres rejects the malformed ones.
   const code = (err as { code?: string } | null)?.code;
   if (code === '22P02' || code === '22003')

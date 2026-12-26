@@ -6,6 +6,9 @@ import Link from 'next/link';
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import { useClientScope } from '@/components/ClientContext';
 import { MailboxStatusBadge, MxBadge } from '@/components/ui';
+import { DomainCheck } from '@/components/DomainCheck';
+import { useData } from '@/lib/data';
+import { campaignMailboxUrl, campaignPollInterval, type DomainStatus } from '@/lib/domain-status';
 
 import { MessageEditor } from '@/components/MessageEditor';
 
@@ -17,7 +20,7 @@ interface StepDraft {
   isReplyInThread: boolean;
 }
 
-interface MailboxOption {
+interface MailboxOption extends DomainStatus {
   id: string;
   email: string;
   mx_group: string;
@@ -28,10 +31,13 @@ interface MailboxOption {
 
 export default function NewCampaignPage() {
   const router = useRouter();
-  const { clients, selectedClientId, setSelectedClientId } = useClientScope();
-  const [mailboxes, setMailboxes] = useState<MailboxOption[]>([]);
+  const { clients, selectedClientId, setSelectedClientId, canManage } = useClientScope();
 
   const [clientId, setClientId] = useState(selectedClientId || '');
+  const { data, error: mailboxError, reload } = useData<{ mailboxes: MailboxOption[] }>(
+    campaignMailboxUrl(clientId),
+    { every: campaignPollInterval },
+  );
   const [name, setName] = useState('');
   const [mxRoutingEnabled, setMxRoutingEnabled] = useState(true);
   const [plainTextOnly, setPlainTextOnly] = useState(true);
@@ -45,7 +51,7 @@ export default function NewCampaignPage() {
     [days, setDays] = useState(20),
     [positive, setPositive] = useState(3);
   const [history, setHistory] = useState<{ resumed: number; positive: number }>();
-  const pool = mailboxes.filter((m) => clientId && (m.client_id === clientId || m.client_id === null));
+  const pool = data?.mailboxes ?? [];
   const capacity = pool
     .filter((m) => selectedMailboxes.includes(m.id))
     .reduce((n, m) => n + m.daily_limit, 0);
@@ -89,11 +95,10 @@ export default function NewCampaignPage() {
     return () => ac.abort();
   }, [clientId]);
   useEffect(() => {
-    fetch('/api/mailboxes')
-      .then((r) => r.json())
-      .then((d) => setMailboxes(d.mailboxes || []))
-      .catch(() => setError('Falha ao carregar caixas.'));
-  }, []);
+    if (!data) return;
+    const eligible = data.mailboxes.filter((m) => ['ready', 'active'].includes(m.status));
+    setSelectedMailboxes((ids) => ids.filter((id) => eligible.some((m) => m.id === id)));
+  }, [data]);
   function addStep() {
     setSteps((prev) => [
       ...prev,
@@ -333,10 +338,24 @@ export default function NewCampaignPage() {
               <h2 className="text-base font-semibold text-ink">
                 Caixas de envio ({selectedMailboxes.length} selecionadas)
               </h2>
-              {pool.length === 0 ? (
-                <p className="text-xs text-warning">
-                  Você ainda não conectou nenhuma caixa postal. Use a opção Conectar caixa em Caixas de
-                  e-mail.
+              {!clientId ? (
+                <p className="text-xs text-muted">Escolha o cliente para ver as caixas disponíveis.</p>
+              ) : mailboxError ? (
+                <p role="alert" className="text-xs text-danger">
+                  {mailboxError}{' '}
+                  <button type="button" onClick={reload} className="underline">Tentar novamente</button>
+                </p>
+              ) : !data ? (
+                <p role="status" className="text-xs text-muted">Consultando caixas…</p>
+              ) : pool.length === 0 ? (
+                <p role="status" className="text-xs text-copy">
+                  Este cliente ainda não tem uma caixa. Você pode preparar a mensagem enquanto isso.{' '}
+                  {canManage && (
+                    <Link className="text-accent underline" target="_blank" rel="noopener"
+                      href={'/mailboxes?connect=1&clientId=' + encodeURIComponent(clientId)}>
+                      Conectar caixa em Envio (nova aba)
+                    </Link>
+                  )}
                 </p>
               ) : (
                 <div className="grid gap-2.5 sm:grid-cols-2">
@@ -362,6 +381,7 @@ export default function NewCampaignPage() {
                             {m.client_id === null ? ' · Compartilhada' : ''}
                           </p>
                           <p className="text-[11px] text-muted">Limite: {m.daily_limit}/dia</p>
+                          <DomainCheck box={m} />
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5">
