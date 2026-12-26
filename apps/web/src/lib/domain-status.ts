@@ -15,5 +15,5 @@ export function campaignMailboxUrl(clientId: string) {
 }
 
 export function campaignPollInterval(data?: { mailboxes: DomainStatus[] }) {
-  return !data?.mailboxes.length || data.mailboxes.some(waitingForDns) ? 30_000 : undefined;
+  return data?.mailboxes.some(waitingForDns) ? 30_000 : undefined;
 }

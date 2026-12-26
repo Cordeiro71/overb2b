@@ -26,7 +26,8 @@ test('a campanha não consulta caixas de outro cliente e para de aguardar na not
   assert.equal(campaignMailboxUrl(''), null);
   assert.equal(campaignMailboxUrl('34'), '/api/mailboxes?clientId=34&includeShared=1');
   const poll = (...mailboxes) => campaignPollInterval({ mailboxes });
-  assert.equal(poll(), 30_000);
+  assert.equal(poll(), undefined);
+  assert.equal(campaignPollInterval(), undefined);
   assert.equal(poll({ dns_score: 75 }), 30_000);
   assert.equal(poll({ dns_score: 90 }), undefined);
   assert.equal(poll({ dns_score: 75, dns_health: { nextCheckAt: null } }), undefined);
@@ -55,24 +56,27 @@ test('com a aba oculta não há consulta, ao voltar atualiza e desmontar limpa o
     clearInterval: (delay) => intervals.delete(delay),
     fetch: async (url) => {
       requests.push(url);
-      return Response.json({ mailboxes: [{ dns_score: 90 }] });
+      return Response.json({ mailboxes: requests.length === 1 ? [] : [{ dns_score: 90 }] });
     },
   });
   const render = () => useData('/mailboxes', {
-    every: (d) => d?.mailboxes[0].dns_score >= 90 ? undefined : 30_000,
+    every: load('lib/domain-status.ts', {}).campaignPollInterval,
   });
   render();
-  intervals.get(30_000)();
+  assert.equal(intervals.size, 0);
   assert.equal(requests.length, 0);
   target.hidden = false;
   listeners.get('visibilitychange')();
   await new Promise(setImmediate);
   assert.deepEqual(requests, ['/mailboxes']);
   cleanup();
-  assert.equal(render().data.mailboxes[0].dns_score, 90);
+  assert.equal(render().data.mailboxes.length, 0);
   assert.equal(intervals.size, 0);
   listeners.get('focus')();
   assert.equal(requests.length, 2);
+  await new Promise(setImmediate);
+  cleanup();
+  assert.equal(render().data.mailboxes[0].dns_score, 90);
   cleanup();
   assert.equal(listeners.size, 0);
 });

@@ -57,8 +57,8 @@ export async function PATCH(req: Request, context: Context) {
     const session = await requireAdmin();
     const { id } = await context.params;
     const body = updateMailboxSchema.parse(await req.json().catch(() => null));
-    const found = await query<{ credentials_enc: string; status: string; managed: boolean }>(
-      'select credentials_enc,status,managed from mailboxes where id=$1 and organization_id=$2 and archived_at is null',
+    const found = await query<{ email: string; credentials_enc: string; status: string; managed: boolean }>(
+      'select email,credentials_enc,status,managed from mailboxes where id=$1 and organization_id=$2 and archived_at is null',
       [id, session.organizationId],
     );
     if (!found.rows[0]) return missing();
@@ -89,7 +89,7 @@ export async function PATCH(req: Request, context: Context) {
       // A senha salva pertence aos servidores e ao usuário já aprovados.
       if (!password && (Object.keys(fields) as (keyof typeof fields)[]).some(k => fields[k] !== current[k]))
         throw new HttpError('Informe a senha de novo ao alterar os servidores ou o usuário.', 400);
-      connection = await checkMailboxConnection(next);
+      connection = await checkMailboxConnection(session.organizationId, found.rows[0].email, next);
       if (!connection.ok) throw new HttpError(connection.error, 422);
       credentials = encryptJson(next);
     }

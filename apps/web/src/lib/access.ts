@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import nodemailer from 'nodemailer';
-import { query } from '@overb2b/core';
+import { query, withTransaction } from '@overb2b/core';
+import { HttpError } from '@/lib/auth';
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 export const newToken = () => randomBytes(32).toString('base64url');
@@ -56,6 +57,58 @@ export async function clearAttempts(req: Request, action: string, account: strin
   await query('delete from auth_attempts where key=$1', [
     hashToken([action, clientIp(req), account.trim().toLowerCase()].join('|')),
   ]);
+}
+
+// Cada espaço representa uma tentativa por 15 minutos. A reserva termina antes
+// da conexão de rede. O sucesso devolve só o espaço da própria tentativa.
+export async function reserveMailbox(organizationId: string, email: string, login: string) {
+  const keys = [...new Set([email, login].map(value =>
+    hashToken(JSON.stringify(['mailbox', organizationId, value.trim().toLowerCase()]))
+  ))].sort();
+  const reservations = await withTransaction(async client => {
+    const taken: { key: string; stamp: string }[] = [];
+    // Mesma ordem entre abas, inclusive quando o endereço é um alias do login.
+    for (const key of keys) {
+      const slots = [0, 1, 2].map(n => hashToken(key + ':' + n));
+      let reserved = false;
+      for (const slot of slots) {
+        const { rows } = await client.query<{ key: string; stamp: string }>(
+          `insert into auth_attempts as a (key) values ($1)
+           on conflict (key) do update set since_at=now()
+             where a.since_at <= now()-interval '15 minutes'
+           returning key, since_at::text as stamp`,
+          [slot],
+        );
+        if (rows[0]) {
+          taken.push(rows[0]);
+          reserved = true;
+          break;
+        }
+      }
+      if (!reserved) {
+        const { rows } = await client.query<{ seconds: number }>(
+          `select greatest(1,ceil(extract(epoch from min(since_at)+interval '15 minutes'-clock_timestamp())))::int as seconds
+           from auth_attempts where key=any($1::text[])`,
+          [slots],
+        );
+        const seconds = rows[0].seconds;
+        const wait = seconds >= 60 ? Math.ceil(seconds / 60) + ' min' : seconds + ' s';
+        throw new HttpError(
+          'Aguarde ' + wait + ' antes de tentar novamente. Confira o usuário e a senha de aplicativo no provedor de e-mail.',
+          429,
+          seconds,
+        );
+      }
+    }
+    return taken;
+  });
+  return async () => {
+    await query(
+      `delete from auth_attempts a using unnest($1::text[], $2::timestamptz[]) as r(key, stamp)
+       where a.key=r.key and a.since_at=r.stamp`,
+      [reservations.map(r => r.key), reservations.map(r => r.stamp)],
+    );
+  };
 }
 
 export const systemMailReady = () =>

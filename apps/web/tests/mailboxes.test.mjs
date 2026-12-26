@@ -1,6 +1,9 @@
 // node --test apps/web/tests/mailboxes.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import * as cryptoModule from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { runInThisContext } from 'node:vm';
 import ts from 'typescript';
@@ -15,7 +18,7 @@ const box = {
 const post = (body) => new Request('https://example.test', { method: 'POST', body: JSON.stringify(body) });
 const context = { params: Promise.resolve({ id: '17' }) };
 
-function setup(fail) {
+function setup(fail, org = '17', database) {
   const events = [];
   const reject = () => { throw Object.assign(new Error('Resposta privada ' + box.password), { code: 'EAUTH' }); };
   const ensure = (action) => { events.push(action); if (fail === action) reject(); };
@@ -29,7 +32,7 @@ function setup(fail) {
       if (!(e instanceof HttpError)) throw e;
       return Response.json({ error: e.message }, { status: e.status });
     },
-    requireAdmin: async () => ({ organizationId: 'one' }),
+    requireAdmin: async () => ({ organizationId: org }),
   };
   const hosts = { assertPublicMailHost: async (...names) => {
     events.push('hosts');
@@ -37,7 +40,7 @@ function setup(fail) {
     if (fail === 'hosts') throw new HttpError('Servidor inválido', 400);
   } };
   const adapters = {
-    zod: { z }, './auth': auth, '@/lib/auth': auth,
+    'node:crypto': cryptoModule, zod: { z }, './auth': auth, '@/lib/auth': auth,
     './mail-host': hosts, '@/lib/mail-host': hosts,
     '@/lib/platform': { requireOperator: async () => {} },
     '@/lib/plan': { requireMailbox: async () => {
@@ -45,6 +48,7 @@ function setup(fail) {
       if (fail === 'plan') throw new HttpError('Sem plano', 402);
     } },
     '@overb2b/core': {
+      withTransaction: database?.withTransaction,
       saveMailbox: async () => {
         writes.push('saved');
         return { id: '17', dnsScore: 90 };
@@ -52,8 +56,9 @@ function setup(fail) {
       encryptJson: () => { writes.push('encrypted'); return 'protected'; },
       decryptJson: () => box,
       query: async (sql, params) => {
+        if (/auth_attempts/.test(sql)) return database.query(sql, params);
         if (/^update/i.test(sql.trim())) writes.push(params);
-        return { rowCount: 1, rows: [{ id: '17', managed: false, credentials_enc: 'protected' }] };
+        return { rowCount: 1, rows: [{ id: '17', email: address, managed: false, credentials_enc: 'protected' }] };
       },
     },
     nodemailer: { createTransport: opts => ({
@@ -97,6 +102,7 @@ function setup(fail) {
     );
     return exports;
   }
+  adapters['./access'] = database ? load('lib/access') : { reserveMailbox: async () => async () => {} };
   adapters['./smtp-direct'] = adapters['@/lib/smtp-direct'] = load('lib/smtp-direct');
   adapters['@/lib/mailboxes'] = load('lib/mailboxes');
   return { load, events, writes };
@@ -203,4 +209,66 @@ test('plano indisponível ou esgotado esconde a senha, plano ilimitado libera a 
   assert.equal(mailboxPlanNotice(plan), null);
   for (const state of ['unavailable', 'unlinked', 'none']) assert.ok(mailboxPlanNotice({ ...plan, state }));
   assert.ok(mailboxPlanNotice(null));
+});
+
+// Só em PostgreSQL de teste vazio. O processo filho simula uma nova instância da web.
+const databaseUrl = process.env.B2B_MAIL_TEST_URL;
+test('cota compartilhada entre rotas e processos', { skip: !databaseUrl }, async () => {
+  assert.match(databaseUrl, /^postgres:\/\/postgres@127\.0\.0\.1:\d+\/b2b_mail_test$/);
+  process.env.DATABASE_URL = databaseUrl;
+  const core = await import('@overb2b/core');
+  const route = 'app/api/mailboxes';
+  const check = s => s.load(route + '/[id]/test/route').POST(post({}), context);
+  const edit = (s, body) => s.load(route + '/[id]/route').PATCH(post(body), context);
+  const create = (s, email = address) => s.load(route + '/route').POST(post({ ...box, email }));
+  const smtp = s => s.events.filter(e => e === 'smtp').length;
+  try {
+    const a = setup('smtp', '17', core);
+    if (process.env.MAIL_RESTART === 'yes') {
+      assert.equal((await check(a)).status, 429);
+      assert.equal(smtp(a), 0);
+      console.log('reinicio-confirmado');
+      return;
+    }
+    await core.runMigrations();
+    assert.equal((await core.query('select count(*)::int n from auth_attempts')).rows[0].n, 0);
+    const good = setup(undefined, '17', core);
+    for (let i = 0; i < 4; i++) assert.equal((await check(good)).status, 200);
+    assert.equal((await create(a, address.toUpperCase())).status, 422);
+    assert.equal((await check(good)).status, 200); // nem soma nem apaga a falha
+    const platform = setup('imap', '17', core);
+    assert.equal((await platform.load('app/api/platform/mailboxes/route').POST(
+      post({ ...box, organizationId: '17', warmupMode: 'off' }))).status, 422);
+    const tab = setup('smtp', '17', core);
+    const responses = await Promise.all([edit(a, { credentials: { password: 'nova' } }), check(tab)]);
+    assert.equal(responses.filter(r => r.status === 429).length, 1);
+    assert.equal(smtp(a) + smtp(tab) + smtp(platform), 3);
+    const denied = await create(a, 'alias@example.test');
+    assert.equal(denied.status, 429);
+    assert.match((await denied.json()).error, /Aguarde .*senha de aplicativo/);
+    assert.equal((await edit(a, { displayName: 'Outro nome' })).status, 200);
+    const changedLogin = await a.load(route + '/route').POST(post({ ...box, username: 'outra@example.test' }));
+    assert.equal(changedLogin.status, 429);
+    const other = setup('smtp', '17', core);
+    const otherAddress = 'nina@example.test';
+    const otherBox = { ...box, email: otherAddress, username: otherAddress };
+    assert.equal((await other.load(route + '/route').POST(post(otherBox))).status, 422);
+    assert.equal(smtp(other), 1);
+    assert.equal(smtp(a) + smtp(tab) + smtp(platform), 3);
+    const b = setup('smtp', '18', core);
+    assert.equal((await create(b)).status, 422);
+    assert.equal(smtp(b), 1);
+    const env = { ...process.env, MAIL_RESTART: 'yes' };
+    delete env.NODE_TEST_CONTEXT;
+    const restarted = execFileSync(process.execPath, ['--test', '--test-name-pattern=cota compartilhada', fileURLToPath(import.meta.url)],
+      { env, timeout: 30000, windowsHide: true, encoding: 'utf8' });
+    assert.match(restarted, /reinicio-confirmado/);
+    await core.query("update auth_attempts set since_at=now()-interval '16 minutes'");
+    assert.equal((await check(good)).status, 200);
+    assert.equal(smtp(good), 6);
+    const { rows } = await core.query('select key from auth_attempts');
+    assert.ok(rows.every(r => /^[a-f0-9]{64}$/.test(r.key)));
+  } finally {
+    await core.closePool();
+  }
 });

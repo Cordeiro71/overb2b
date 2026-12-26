@@ -7,8 +7,8 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     const session = await requireAdmin();
     const { id } = await context.params;
 
-    const res = await query<{ id: string; credentials_enc: string; managed: boolean }>(
-      `select id, credentials_enc, managed from mailboxes where id = $1 and organization_id = $2 and archived_at is null`,
+    const res = await query<{ id: string; email: string; credentials_enc: string; managed: boolean }>(
+      `select id, email, credentials_enc, managed from mailboxes where id = $1 and organization_id = $2 and archived_at is null`,
       [id, session.organizationId],
     );
     const mb = res.rows[0];
@@ -17,7 +17,7 @@ export async function POST(_req: Request, context: { params: Promise<{ id: strin
     }
 
     const creds = decryptJson<MailboxCredentials>(mb.credentials_enc);
-    const result = await checkMailboxConnection(creds);
+    const result = await checkMailboxConnection(session.organizationId, mb.email, creds);
 
     const updated = await query(
       `update mailboxes set last_error = $2, updated_at = now(),

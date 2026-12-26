@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ImapFlow } from 'imapflow';
 import { encryptJson, platformKeys, query, saveMailbox, type MailboxCredentials } from '@overb2b/core';
+import { reserveMailbox } from './access';
 import { HttpError } from './auth';
 import { assertPublicMailHost } from './mail-host';
 import { testSmtpCredentials } from './smtp-direct';
@@ -36,7 +37,9 @@ type Connection =
   | { ok: false; smtp: boolean; imap: false | null; error: string };
 
 /** Autentica sem enviar e sem baixar mensagens ou alterar o estado de leitura. */
-export async function checkMailboxConnection(credentials: MailboxCredentials): Promise<Connection> {
+export async function checkMailboxConnection(
+  organizationId: string, email: string, credentials: MailboxCredentials,
+): Promise<Connection> {
   if (!credentials.username?.trim() || !credentials.password)
     return { ok: false, smtp: false, imap: null, error: 'Informe o usuário e a senha de envio.' };
   try {
@@ -44,6 +47,15 @@ export async function checkMailboxConnection(credentials: MailboxCredentials): P
   } catch {
     throw new HttpError('Confira os endereços dos servidores de envio e leitura.', 400);
   }
+  const user = credentials.username.trim();
+  const release = await reserveMailbox(organizationId, email,
+    user.includes('@') ? user : user + '@' + credentials.smtpHost);
+  const result = await authenticateMailbox(credentials);
+  if (result.ok) await release();
+  return result;
+}
+
+async function authenticateMailbox(credentials: MailboxCredentials): Promise<Connection> {
   const smtp = await testSmtpCredentials(credentials);
   if (!smtp.ok)
     return { ok: false, smtp: false, imap: null, error: smtp.error || 'Não conseguimos confirmar o envio.' };
@@ -110,7 +122,7 @@ export async function connectMailbox(organizationId: string, body: MailboxInput,
     username: body.username.trim(),
     password: body.password,
   };
-  const connection = await checkMailboxConnection(credentials);
+  const connection = await checkMailboxConnection(organizationId, email, credentials);
   if (!connection.ok) throw new MailboxAccessError(connection);
   if (managed) {
     // Delivering again replaces the access. The history, the client and the warmup stay as they are.
