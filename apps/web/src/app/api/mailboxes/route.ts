@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { platformKeys, query } from '@overb2b/core';
 import { handleApiError, requireAdmin, requireSession } from '@/lib/auth';
-import { connectMailbox, mailboxSchema } from '@/lib/mailboxes';
+import { connectMailbox, MailboxAccessError, mailboxSchema } from '@/lib/mailboxes';
 import { requireMailbox } from '@/lib/plan';
 
 export async function GET(req: Request) {
@@ -14,7 +14,9 @@ export async function GET(req: Request) {
     let clientClause = '';
     if (clientId) {
       params.push(clientId);
-      clientClause = `and m.client_id = $2`;
+      clientClause = searchParams.get('includeShared') === '1'
+        ? 'and (m.client_id = $2 or m.client_id is null)'
+        : 'and m.client_id = $2';
     }
 
     const [res, keys] = await Promise.all([
@@ -52,7 +54,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const session = await requireAdmin();
-    const body = mailboxSchema.parse(await req.json());
+    const body = mailboxSchema.parse(await req.json().catch(() => null));
     if (
       body.clientId &&
       !(
@@ -64,9 +66,10 @@ export async function POST(req: Request) {
     )
       return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
     await requireMailbox(session.organizationId);
-    const { mailbox, dnsScore } = await connectMailbox(session.organizationId, body);
-    return Response.json({ mailbox, dnsScore }, { status: 201 });
+    const { mailbox, dnsScore, connection } = await connectMailbox(session.organizationId, body);
+    return Response.json({ mailbox, dnsScore, connection }, { status: 201 });
   } catch (err) {
+    if (err instanceof MailboxAccessError) return err.response();
     if (err instanceof z.ZodError) {
       return Response.json({ error: err.errors[0]?.message || 'Dados inválidos' }, { status: 400 });
     }

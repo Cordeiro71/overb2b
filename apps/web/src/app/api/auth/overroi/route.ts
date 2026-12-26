@@ -8,6 +8,7 @@ import {
   getOidcSealingKey,
   getOverRoiOidcClient,
   isSecureCookieEnv,
+  OIDC_INVITE_COOKIE,
   OIDC_LINK_COOKIE_NAME,
   OIDC_NEXT_COOKIE_NAME,
   OIDC_TX_COOKIE_NAME,
@@ -53,6 +54,7 @@ export async function GET(req: Request) {
 
     // Clear any stale account-link cookie on standard login
     store.delete({ name: OIDC_LINK_COOKIE_NAME, path: '/api/auth/overroi' });
+    store.delete(OIDC_INVITE_COOKIE);
 
     store.set(OIDC_TX_COOKIE_NAME, sealed, {
       httpOnly: true,
@@ -70,7 +72,11 @@ export async function GET(req: Request) {
       maxAge: 600,
     });
 
-    return NextResponse.redirect(url, { status: 303 });
+    const target = new URL(url);
+    if (reqUrl.searchParams.get('switch') === '1') {
+      target.searchParams.set('prompt', 'select_account');
+    }
+    return NextResponse.redirect(target, { status: 303 });
   } catch (err) {
     console.error('[OverRoi OIDC] Falha ao iniciar login:', err instanceof Error ? err.message : err);
     return NextResponse.redirect(new URL('/login?overroi_error=unavailable', cfg.appUrl), {

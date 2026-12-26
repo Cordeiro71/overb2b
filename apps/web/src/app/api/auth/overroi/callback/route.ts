@@ -11,6 +11,8 @@ import {
   withTransaction,
 } from '@overb2b/core';
 import { ensureDbReady, getSession, getVerifiedSession, setSessionCookie } from '@/lib/auth';
+import { hashToken } from '@/lib/access';
+import { rememberInvite } from '@/lib/invite-id';
 import {
   getOidcSealingKey,
   getOverRoiOidcClient,
@@ -55,11 +57,13 @@ export async function GET(req: Request) {
   store.delete({ name: OIDC_LINK_COOKIE_NAME, path: '/api/auth/overroi' });
 
   const linkIntent = openLinkIntent(rawLinkIntent);
-  const errorBasePath = linkIntent ? '/settings' : '/login';
   const nextPath = safeReturnPath(savedNext, {
     fallback: linkIntent ? '/settings' : '/dashboard',
     blockedPrefixes: ['/login', '/register', '/api/auth'],
   });
+  const destination = new URL(nextPath, cfg.appUrl);
+  const viaInvite = !linkIntent && destination.pathname === '/invite';
+  const errorBasePath = linkIntent ? '/settings' : viaInvite ? nextPath : '/login';
 
   try {
     const transaction = await openTransaction(sealedTx, getOidcSealingKey());
@@ -129,6 +133,38 @@ export async function GET(req: Request) {
       return NextResponse.redirect(okUrl, { status: 303 });
     }
 
+    // O convite explícito tem precedência até sobre o vínculo automático por e-mail.
+    // O retorno do ID apenas confirma a identidade. Entrar na equipe exige aceite.
+    const email = identity.emailVerified ? identity.email?.trim().toLowerCase() : undefined;
+    const confirmInvite = async (verifiedEmail: string, inviteId: string | null) => {
+      await rememberInvite({
+        email: verifiedEmail,
+        name: (identity.name?.trim() || verifiedEmail.split('@')[0]).slice(0, 120),
+        sub: identity.sub,
+        issuer: identity.issuer,
+        inviteId,
+      });
+      return NextResponse.redirect(new URL('/invite?via=id', cfg.appUrl), { status: 303 });
+    };
+    if (viaInvite) {
+      const { rows: [invitation] } = await query<{ id: string; email: string }>(
+        `select id, lower(email) as email from organization_invites
+         where token_hash=$1 and accepted_at is null and expires_at>now()`,
+        [hashToken(destination.searchParams.get('token') || '')],
+      );
+      if (!invitation) return redirectWithError(cfg.appUrl, nextPath, 'invite_expired');
+      if (!email) return redirectWithError(cfg.appUrl, nextPath, 'email_not_verified');
+      if (invitation.email !== email || (currentSession && currentSession.email.toLowerCase() !== email)) {
+        return redirectWithError(cfg.appUrl, nextPath, 'invite_mismatch');
+      }
+      const existing = await query(
+        'select 1 from users where lower(email)=$1 or overroi_sub=$2 limit 1',
+        [email, identity.sub],
+      );
+      if (existing.rowCount) return redirectWithError(cfg.appUrl, nextPath, 'invite_conflict');
+      return await confirmInvite(email, invitation.id);
+    }
+
     // Standard login / first-time OverRoi ID onboarding
     let userRow: {
       id: string;
@@ -159,9 +195,8 @@ export async function GET(req: Request) {
 
     if (bySub.rows[0]) {
       userRow = bySub.rows[0];
-    } else if (identity.email && identity.emailVerified) {
+    } else if (email) {
       // 2. Link existing unlinked local account ONLY when email is verified by OverRoi ID
-      const normalizedEmail = identity.email.trim().toLowerCase();
       const byEmail = await query<{
         id: string;
         organization_id: string;
@@ -177,7 +212,7 @@ export async function GET(req: Request) {
          from users
          where lower(email) = $1
          limit 1`,
-        [normalizedEmail],
+        [email],
       );
 
       const candidate = byEmail.rows[0];
@@ -213,12 +248,18 @@ export async function GET(req: Request) {
       }
     }
 
-    // 3. First-time OverRoi ID login: provision dedicated organization + user (NEVER auto-elevating existing tenants!)
+    // Se o ID veio antes do link, ofereça as equipes pendentes da conta verificada.
     if (!userRow) {
-      const displayEmail =
-        identity.email?.trim().toLowerCase() ||
-        `${identity.sub.replace(/[^a-z0-9]/gi, '').slice(0, 24)}@id.overroi.local`;
-      const displayName = identity.name?.trim() || displayEmail.split('@')[0] || 'Usuário OverRoi';
+      if (!email) return redirectWithError(cfg.appUrl, '/login', 'email_not_verified');
+      const pending = await query(
+        `select 1 from organization_invites
+         where lower(email)=$1 and accepted_at is null and expires_at>now() limit 1`,
+        [email],
+      );
+      if (pending.rowCount) return await confirmInvite(email, null);
+
+      // 3. Só um cadastro novo sem convite cria uma organização.
+      const displayName = identity.name?.trim() || email.split('@')[0] || 'Usuário OverRoi';
       const orgName = `${displayName} — OverB2B`;
       const passwordHash = await hashPassword(randomBytes(32).toString('hex'));
 
@@ -245,7 +286,7 @@ export async function GET(req: Request) {
            returning id, organization_id, email, name, role, is_active, session_version`,
           [
             orgId,
-            displayEmail,
+            email,
             displayName,
             passwordHash,
             identity.sub,

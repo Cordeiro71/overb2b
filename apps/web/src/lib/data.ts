@@ -79,8 +79,13 @@ export async function warmData(urls: string[]) {
   }
 }
 
-export function useData<T>(url: string | null, options: { every?: number } = {}) {
-  const { every } = options;
+export function useData<T>(
+  url: string | null,
+  options: { every?: number | ((data?: T) => number | undefined) } = {},
+) {
+  const data = url ? (cached(url)?.data as T | undefined) : undefined;
+  const adaptive = typeof options.every === 'function';
+  const every = typeof options.every === 'function' ? options.every(data) : options.every;
   const [, render] = useState(0);
   const [failure, setFailure] = useState<{ url: string; message: string }>();
   const current = useRef(url);
@@ -107,8 +112,7 @@ export function useData<T>(url: string | null, options: { every?: number } = {})
     listeners.set(url, group);
     const check = (age: number) => {
       const entry = store.get(url);
-      // A hidden tab stops polling, but never stays without its first answer.
-      if ((document.hidden && entry) || (entry && Date.now() - entry.at < age)) return;
+      if ((document.hidden && (entry || adaptive)) || (entry && Date.now() - entry.at < age)) return;
       request(url).then(
         () => setFailure(undefined),
         (e: Error) => setFailure({ url, message: e.message }),
@@ -117,20 +121,21 @@ export function useData<T>(url: string | null, options: { every?: number } = {})
     // The answer may have arrived after the render and before this subscription.
     if (store.has(url)) notify();
     check(FRESH);
-    const focus = () => check(20_000);
+    const focus = () => check(adaptive ? 0 : 20_000);
     window.addEventListener('focus', focus);
+    if (adaptive) window.addEventListener('online', focus);
     document.addEventListener('visibilitychange', focus);
     const timer = every ? setInterval(() => check(every - 1000), every) : undefined;
     return () => {
       group.delete(notify);
       if (!group.size) listeners.delete(url);
       window.removeEventListener('focus', focus);
+      if (adaptive) window.removeEventListener('online', focus);
       document.removeEventListener('visibilitychange', focus);
       clearInterval(timer);
     };
-  }, [url, every]);
+  }, [url, every, adaptive]);
 
-  const data = url ? (cached(url)?.data as T | undefined) : undefined;
   return {
     data,
     // With data on screen, a failed background check is not worth an interruption.

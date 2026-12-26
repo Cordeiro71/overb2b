@@ -12,6 +12,7 @@ export * from './overroi/plan.js';
 export * from './overroi/ai-router.js';
 export * from './overroi/workspace.js';
 export * from './email/dns.js';
+export * from './email/dns-recheck.js';
 export * from './email/spintax.js';
 export * from './email/jitter.js';
 export * from './email/bounce.js';

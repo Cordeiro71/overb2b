@@ -22,7 +22,10 @@ export function Deliver({
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (busy) return;
     const f = new FormData(e.currentTarget);
+    const password = e.currentTarget.elements.namedItem('password');
+    if (password instanceof HTMLInputElement) password.value = '';
     const text = (k: string) => String(f.get(k) || '').trim();
     const smtpPort = google ? 587 : Number(text('smtpPort'));
     const imapPort = google ? 993 : Number(text('imapPort'));
@@ -30,7 +33,7 @@ export function Deliver({
     wait(true);
     fail('');
     try {
-      const r = await send<{ ok: boolean; error?: string; dns: number }>(
+      const r = await send<{ ok: true; dns: number }>(
         '/api/platform/mailboxes',
         'POST',
         {
@@ -52,12 +55,7 @@ export function Deliver({
           skipWarmupLock: f.get('warm') === 'on',
         },
       );
-      done(
-        r.ok
-          ? `${email} entregue a ${organization.name}. DNS ${r.dns}/100.`
-          : `${email} foi salva, mas o acesso foi recusado: ${r.error}`,
-        !r.ok,
-      );
+      done(`${email} entregue a ${organization.name}. Envio e leitura confirmados. DNS ${r.dns}/100.`, false);
     } catch (e) {
       fail((e as Error).message);
       wait(false);
@@ -96,6 +94,8 @@ export function Deliver({
             <input
               name="password"
               type="password"
+              disabled={busy}
+              maxLength={400}
               required
               autoComplete="new-password"
               className={field}

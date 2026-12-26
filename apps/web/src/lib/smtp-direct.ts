@@ -9,25 +9,32 @@ export async function testSmtpCredentials(credentials: MailboxCredentials): Prom
   ok: boolean;
   error?: string;
 }> {
-  const transporter = nodemailer.createTransport({
+  const options = {
     host: credentials.smtpHost,
     port: credentials.smtpPort,
     secure: credentials.smtpSecure,
-    auth:
-      credentials.username && credentials.password
-        ? { user: credentials.username, pass: credentials.password }
-        : undefined,
+    // Sem forceAuth, verify() também aceita uma conexão que não anunciou autenticação.
+    forceAuth: true,
+    requireTLS: !credentials.smtpSecure,
+    auth: { user: credentials.username, pass: credentials.password },
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,
-  });
+    socketTimeout: 10_000,
+  };
 
   try {
-    await transporter.verify();
-    return { ok: true };
+    const transporter = nodemailer.createTransport(options);
+    try {
+      await transporter.verify();
+      return { ok: true };
+    } finally {
+      transporter.close();
+    }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) };
-  } finally {
-    transporter.close();
+    // O provedor pode repetir dados de acesso no texto da recusa.
+    return { ok: false, error: (err as {code?: string} | null)?.code === 'EAUTH'
+      ? 'O provedor recusou o acesso de envio. Confira o usuário e a senha de app.'
+      : 'Não conseguimos confirmar o envio. Confira o servidor e a porta e tente de novo.' };
   }
 }
 

@@ -1,9 +1,7 @@
 import { z } from 'zod';
 import { archiveMailbox, decryptJson, encryptJson, query, type MailboxCredentials } from '@overb2b/core';
 import { handleApiError, HttpError, requireAdmin } from '@/lib/auth';
-import { MANAGED, warmupMode } from '@/lib/mailboxes';
-import { assertPublicMailHost } from '@/lib/mail-host';
-import { testSmtpCredentials } from '@/lib/smtp-direct';
+import { checkMailboxConnection, MANAGED, warmupMode } from '@/lib/mailboxes';
 
 const port = z.coerce.number().int().min(1).max(65535);
 const updateMailboxSchema = z.object({
@@ -58,7 +56,7 @@ export async function PATCH(req: Request, context: Context) {
   try {
     const session = await requireAdmin();
     const { id } = await context.params;
-    const body = updateMailboxSchema.parse(await req.json());
+    const body = updateMailboxSchema.parse(await req.json().catch(() => null));
     const found = await query<{ credentials_enc: string; status: string; managed: boolean }>(
       'select credentials_enc,status,managed from mailboxes where id=$1 and organization_id=$2 and archived_at is null',
       [id, session.organizationId],
@@ -83,13 +81,16 @@ export async function PATCH(req: Request, context: Context) {
       return Response.json({ error: 'Cliente inválido.' }, { status: 404 });
 
     let credentials: string | null = null;
-    let connection: { ok: boolean; error?: string } | null = null;
+    let connection = null;
     if (body.credentials) {
       const current = decryptJson<MailboxCredentials>(found.rows[0].credentials_enc);
       const { password, ...fields } = body.credentials;
       const next = { ...current, ...fields, password: password || current.password };
-      await assertPublicMailHost(next.smtpHost, next.imapHost);
-      connection = await testSmtpCredentials(next);
+      // A senha salva pertence aos servidores e ao usuário já aprovados.
+      if (!password && (Object.keys(fields) as (keyof typeof fields)[]).some(k => fields[k] !== current[k]))
+        throw new HttpError('Informe a senha de novo ao alterar os servidores ou o usuário.', 400);
+      connection = await checkMailboxConnection(next);
+      if (!connection.ok) throw new HttpError(connection.error, 422);
       credentials = encryptJson(next);
     }
 
@@ -113,9 +114,10 @@ export async function PATCH(req: Request, context: Context) {
            warmup_daily_target = coalesce($10, warmup_daily_target),
            is_seed_pool = coalesce($11, is_seed_pool),
            credentials_enc = coalesce($13, credentials_enc),
-           last_error = case when $12::boolean or $7='ready' then null when $14::text is not null then $14 else last_error end,
+           last_error = case when $12::boolean or $7='ready' then null else last_error end,
            updated_at = now()
-       where id = $1 and organization_id = $2
+       where id = $1 and organization_id = $2 and archived_at is null
+         and ($13::text is null or (not managed and credentials_enc = $14))
        returning id, email, status, daily_limit, warmup_enabled, warmup_mode, warmup_daily_target, is_seed_pool`,
       [
         id,
@@ -131,9 +133,10 @@ export async function PATCH(req: Request, context: Context) {
         body.isSeedPool ?? null,
         Boolean(connection?.ok),
         credentials,
-        connection && !connection.ok ? 'SMTP: ' + (connection.error || '').slice(0, 300) : null,
+        found.rows[0].credentials_enc,
       ],
     );
+    if (!res.rows[0]) throw new HttpError('O acesso mudou. Reabra a caixa e confira os dados.', 409);
     return Response.json({ mailbox: res.rows[0], connection });
   } catch (err) {
     if (err instanceof z.ZodError) {

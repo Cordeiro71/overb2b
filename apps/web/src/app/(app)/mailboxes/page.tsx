@@ -6,6 +6,9 @@ import { SendingNav } from '@/components/SectionNav';
 
 import React, { useEffect, useState } from 'react';
 import { send, sources, useData } from '@/lib/data';
+import { DomainCheck } from '@/components/DomainCheck';
+import { waitingForDns } from '@/lib/domain-status';
+import { mailboxPlanNotice, type MailboxPlan } from '@/lib/mailbox-plan';
 import { EditMailbox, Unconfirmed } from './Edit';
 import {
   CheckCircle2,
@@ -43,7 +46,9 @@ interface MailboxRow {
   warmup_sent_today: number;
   warmup_score: string;
   dns_score: number;
+  dns_checked_at: string | null;
   dns_health: {
+    nextCheckAt?: string | null;
     spf?: { ok: boolean; record?: string | null };
     dkim?: { ok: boolean; selectorFound?: string | null };
     dmarc?: { ok: boolean; policy?: string };
@@ -90,25 +95,57 @@ const SMTP_PRESETS = {
 } as const;
 
 export default function MailboxesPage() {
-  const { clients, selectedClientId, canManage } = useClientScope();
+  const { clients, selectedClientId, setSelectedClientId, canManage, ready } = useClientScope();
   const {
     data,
     error,
     reload: load,
   } = useData<{ mailboxes: MailboxRow[]; store: boolean; managedWarmup: boolean }>(
     sources.mailboxes(selectedClientId),
-    { every: 60_000 },
+    { every: (value) => value?.mailboxes.some(waitingForDns) ? 30_000 : 60_000 },
   );
   const mailboxes = data?.mailboxes || [];
   const [editing, edit] = useState<MailboxRow>();
+  const [planUrl, setPlanUrl] = useState('/api/plan');
+  const { data: plan, error: planError } = useData<MailboxPlan>(canManage ? planUrl : null);
+  const refreshPlan = () => setPlanUrl('/api/plan?fresh=' + Date.now());
+  const checkingPlan = !plan && !planError;
+  const notice = mailboxPlanNotice(plan);
+  const planWarning = notice && (
+    <div className="flex flex-wrap items-center gap-3 bg-soft p-4 text-sm">
+      <p role="status" className="flex-1 basis-60">{checkingPlan ? 'Conferindo o plano…' : notice}</p>
+      {!checkingPlan && <>
+        {plan?.state === 'unlinked' ? <Link className="btn" href="/settings#plano">Vincular conta</Link>
+          : plan?.url && <a className="btn" href={plan.url} target="_blank" rel="noreferrer">Ver planos</a>}
+        <button type="button" className="btn secondary" onClick={refreshPlan}>Conferir novamente</button>
+      </>}
+    </div>
+  );
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (url.searchParams.get('connect') === '1') {
-      setConnectOpen(true);
+    if (canManage && ready && url.searchParams.get('connect') === '1') {
+      const requested = url.searchParams.get('clientId');
       url.searchParams.delete('connect');
+      url.searchParams.delete('clientId');
       window.history.replaceState(null, '', url);
+      const clientId = requested ?? selectedClientId;
+      if (clientId && !clients.some(c => c.id === clientId && c.status === 'active')) {
+        setToast({ type: 'err', text: 'Cliente indisponível. Escolha um cliente ativo para conectar a caixa.' });
+        return;
+      }
+      if (requested) setSelectedClientId(clientId);
+      setForm(current => ({ ...current, clientId }));
+      refreshPlan();
+      setConnectOpen(true);
     }
-  }, []);
+  }, [canManage, ready, selectedClientId, clients, setSelectedClientId]);
+
+  useEffect(() => {
+    if (!canManage || !notice || checkingPlan) return;
+    const check = () => { if (!document.hidden) refreshPlan(); };
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
+  }, [canManage, notice, checkingPlan]);
 
   const [connectOpen, setConnectOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -129,7 +166,6 @@ export default function MailboxesPage() {
     imapPort: 993,
     imapSecure: true,
     username: '',
-    password: '',
     dailyLimit: 25,
     warmupEnabled: true,
     warmupMode: 'native',
@@ -151,10 +187,13 @@ export default function MailboxesPage() {
     }));
   }
 
-  async function handleConnect(e: React.FormEvent) {
+  async function handleConnect(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (submitting || notice || !canManage) return;
     setToast(null);
-    if (submitting) return;
+    const field = e.currentTarget.elements.namedItem('password') as HTMLInputElement;
+    const password = field.value;
+    field.value = '';
     setSubmitting(true);
     try {
       const res = await fetch('/api/mailboxes', {
@@ -162,29 +201,28 @@ export default function MailboxesPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
+          password,
           clientId: form.clientId || null,
           username: form.username || form.email,
         }),
       });
       const data = (await res.json()) as {
         mailbox?: { id: string };
+        connection?: { ok: boolean; smtp: boolean; imap: boolean | null };
         error?: string;
         dnsScore?: number;
       };
       if (!res.ok) {
         setToast({ type: 'err', text: data.error || 'Erro ao conectar caixa' });
+        if (res.status === 402 || res.status === 503) refreshPlan();
         return;
       }
+      if (!data.mailbox || !data.connection?.ok || !data.connection.smtp || !data.connection.imap) throw new Error();
       setConnectOpen(false);
-      setForm((f) => ({ ...f, password: '' }));
-      const connection = data.mailbox
-        ? await fetch('/api/mailboxes/' + data.mailbox.id + '/test', { method: 'POST' })
-            .then(async (r) => r.ok && (await r.json()).ok)
-            .catch(() => false)
-        : false;
+      refreshPlan();
       setToast({
-        type: connection ? 'ok' : 'err',
-        text: `Caixa cadastrada · DNS ${data.dnsScore ?? 0}/100. ${connection ? 'Envio autenticado.' : 'Não foi possível autenticar o envio. Confira as credenciais.'}`,
+        type: 'ok',
+        text: `Caixa conectada. Envio autenticado. Leitura das respostas confirmada. DNS ${data.dnsScore}/100.`,
       });
     } catch {
       setToast({
@@ -204,27 +242,31 @@ export default function MailboxesPage() {
       const res = await fetch(`/api/mailboxes/${id}/check-dns`, { method: 'POST' });
       const data = (await res.json()) as { dnsReport?: { score: number }; error?: string };
       if (res.ok) {
-        setToast({ type: 'ok', text: `Auditoria DNS concluída: ${data.dnsReport?.score}/100.` });
+        setToast({ type: 'ok', text: `Domínio conferido. Nota ${data.dnsReport?.score}/100.` });
         await load();
       } else {
-        setToast({ type: 'err', text: data.error || 'Falha na checagem DNS' });
+        setToast({ type: 'err', text: data.error || 'Não foi possível conferir o domínio.' });
       }
+    } catch {
+      setToast({ type: 'err', text: 'Falha de conexão. Tente conferir o domínio novamente.' });
     } finally {
       setBusyId(null);
     }
   }
 
-  async function handleTestSmtp(id: string) {
+  async function handleTestAccess(id: string) {
     setBusyId(id);
     try {
       const res = await fetch(`/api/mailboxes/${id}/test`, { method: 'POST' });
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (data.ok) {
-        setToast({ type: 'ok', text: 'Conexão SMTP autenticada com sucesso!' });
+        setToast({ type: 'ok', text: 'Envio autenticado. Leitura das respostas confirmada.' });
       } else {
-        setToast({ type: 'err', text: `Falha SMTP: ${data.error}` });
+        setToast({ type: 'err', text: data.error || 'Não foi possível conferir o acesso.' });
       }
       await load();
+    } catch {
+      setToast({ type: 'err', text: 'Não conseguimos conferir o acesso. Confira a conexão e tente de novo.' });
     } finally {
       setBusyId(null);
     }
@@ -251,6 +293,7 @@ export default function MailboxesPage() {
       return;
     try {
       await send(`/api/mailboxes/${mb.id}`, 'DELETE');
+      refreshPlan();
       setToast({
         type: 'ok',
         text: `${mb.email} ${mb.purchased ? 'cancelada' : 'removida'}. As conversas foram mantidas.`,
@@ -277,8 +320,10 @@ export default function MailboxesPage() {
                   clientId: selectedClientId,
                   warmupMode: data?.managedWarmup ? 'external' : 'native',
                 }));
+                refreshPlan();
                 setConnectOpen(true);
               }}
+              disabled={!ready || submitting}
               className={data?.store ? 'btn secondary' : 'btn'}
             >
               Conectar a que já tenho
@@ -293,6 +338,7 @@ export default function MailboxesPage() {
         )}
       </div>
       <SendingNav />
+      {canManage && !connectOpen && !checkingPlan && planWarning}
       {canManage && <Pending changed={load} />}
       <Unconfirmed canManage={canManage} changed={load} />
       {editing && (
@@ -308,8 +354,9 @@ export default function MailboxesPage() {
         />
       )}
 
-      {toast && (
+      {toast && !connectOpen && (
         <div
+          role={toast.type === 'err' ? 'alert' : 'status'}
           className={`border px-4 py-3 text-sm font-medium ${
             toast.type === 'ok'
               ? 'border-line bg-positive text-accent'
@@ -431,6 +478,7 @@ export default function MailboxesPage() {
                             DMARC
                           </span>
                         </div>
+                        <DomainCheck box={mb} />
                       </td>
                       <td data-label="Hoje" className="px-4 py-4 tabular-nums">
                         <span className="font-semibold text-ink">{mb.sent_today}</span>
@@ -464,17 +512,19 @@ export default function MailboxesPage() {
                             <button
                               disabled={busyId === mb.id}
                               onClick={() => handleCheckDns(mb.id)}
-                              title="Reauditar DNS (SPF/DKIM/DMARC/MX)"
-                              className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
+                              aria-label={'Conferir agora o domínio de ' + mb.email}
+                              title="Conferir domínio agora"
+                              className="inline-flex items-center gap-1 border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
                             >
                               <RefreshCw
                                 className={`h-3.5 w-3.5 ${busyId === mb.id ? 'animate-spin' : ''}`}
                               />
+                              Conferir agora
                             </button>
                             <button
                               disabled={busyId === mb.id}
-                              onClick={() => handleTestSmtp(mb.id)}
-                              title="Testar conexão SMTP"
+                              onClick={() => handleTestAccess(mb.id)}
+                              title="Conferir envio e leitura das respostas"
                               className="border border-line px-2.5 py-1.5 text-xs font-medium text-copy hover:bg-soft disabled:opacity-60"
                             >
                               <Wifi className="h-3.5 w-3.5" />
@@ -502,15 +552,13 @@ export default function MailboxesPage() {
 
       {/* Connect SMTP/IMAP Modal */}
       <Modal
-        open={connectOpen}
-        onClose={() => {
-          setConnectOpen(false);
-          setForm((f) => ({ ...f, password: '' }));
-        }}
+        open={canManage && connectOpen}
+        onClose={() => setConnectOpen(false)}
         title="Conectar caixa de e-mail"
-        subtitle="A senha é guardada criptografada. O domínio é conferido ao salvar."
+        subtitle={notice ? undefined : "Só guardamos a senha criptografada após confirmar o envio e a leitura das respostas."}
         maxWidth="max-w-2xl"
       >
+        {planWarning || <>
         <div className="mb-4 flex flex-wrap gap-2">
           <span className="text-xs font-semibold text-muted self-center">Preencher com</span>
           {(['google', 'microsoft', 'smtp'] as const).map((k) => (
@@ -532,6 +580,12 @@ export default function MailboxesPage() {
           ))}
         </div>
 
+        {form.provider === 'microsoft' && (
+          <p className="mb-4 text-sm text-copy">
+            O Microsoft 365 pode exigir uma forma de entrada que esta conexão por senha não aceita.
+            Confira com quem administra o e-mail se o envio e a leitura por senha estão disponíveis.
+          </p>
+        )}
         <form onSubmit={handleConnect} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
@@ -598,10 +652,13 @@ export default function MailboxesPage() {
               </label>
               <input
                 id="senha-ou-senha-de-app"
+                key={form.provider}
                 type="password"
+                name="password"
+                autoComplete="new-password"
+                maxLength={400}
                 required
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                disabled={submitting}
                 placeholder="Senha SMTP/IMAP"
                 className="w-full border border-rule px-3 py-2 text-sm"
               />
@@ -634,7 +691,7 @@ export default function MailboxesPage() {
                   type="number"
                   required
                   value={form.smtpPort}
-                  onChange={(e) => setForm({ ...form, smtpPort: Number(e.target.value) })}
+                  onChange={(e) => setForm({ ...form, smtpPort: Number(e.target.value), smtpSecure: e.target.value === '465' })}
                   className="w-full border border-rule px-3 py-2 text-sm"
                 />
               </div>
@@ -662,7 +719,7 @@ export default function MailboxesPage() {
                   type="number"
                   required
                   value={form.imapPort}
-                  onChange={(e) => setForm({ ...form, imapPort: Number(e.target.value) })}
+                  onChange={(e) => setForm({ ...form, imapPort: Number(e.target.value), imapSecure: e.target.value !== '143' })}
                   className="w-full border border-rule px-3 py-2 text-sm"
                 />
               </div>
@@ -715,16 +772,18 @@ export default function MailboxesPage() {
               {toast.text}
             </p>
           )}
-          <div className="flex justify-end gap-2 pt-2">
+          {submitting && <p role="status" className="text-sm">Conferindo envio e leitura das respostas…</p>}
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button type="button" onClick={() => setConnectOpen(false)} className="btn secondary">
               Cancelar
             </button>
             <button type="submit" disabled={submitting} className="btn">
               <CheckCircle2 className="h-4 w-4" />
-              {submitting ? 'Conectando…' : 'Salvar e auditar DNS'}
+              {submitting ? 'Conferindo…' : 'Verificar e conectar'}
             </button>
           </div>
         </form>
+        </>}
       </Modal>
     </div>
   );

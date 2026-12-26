@@ -5,6 +5,7 @@ import { getOverRoiConfig, hasOverRoiServerCredentials } from '@overb2b/core';
 export const OIDC_TX_COOKIE_NAME = 'overb2b_oidc_tx';
 export const OIDC_NEXT_COOKIE_NAME = 'overb2b_oidc_next';
 export const OIDC_LINK_COOKIE_NAME = 'overb2b_oidc_link';
+export const OIDC_INVITE_COOKIE = { name: 'overb2b_invite_id', path: '/api/auth/invite' };
 
 function getAppSecret(): string {
   return process.env.APP_SECRET || 'overb2b-dev-jwt-secret-change-in-production';

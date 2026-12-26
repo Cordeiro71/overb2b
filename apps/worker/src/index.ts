@@ -2,7 +2,7 @@ import { commercialTick } from './commercial.js';
 import { processHistoryBatch } from './history.js';
 import http from 'node:http';
 import { Queue, Worker } from 'bullmq';
-import { closePool, runMigrations } from '@overb2b/core';
+import { closePool, recheckPendingDomains, runMigrations } from '@overb2b/core';
 import { processDueCampaignSends, runMailboxMaintenance } from './campaign-scheduler.js';
 import { processDueAutomationRuns } from './automation-engine.js';
 import { syncAllActiveMailboxesImap } from './imap-sync.js';
@@ -82,6 +82,8 @@ async function start(): Promise<void> {
           return commercialTick();
         case 'infra-tick':
           return infraTick();
+        case 'dns-recheck':
+          return recheckPendingDomains();
         case 'history-import': return processHistoryBatch();
         case 'imap-sync': {
           const synced = await syncAllActiveMailboxesImap();
@@ -123,6 +125,7 @@ async function start(): Promise<void> {
 
   await engineQueue.upsertJobScheduler('commercial-schedule', { every: 60_000 }, { name: 'commercial-tick' });
   await engineQueue.upsertJobScheduler('infra-schedule', { every: 60_000 }, { name: 'infra-tick' });
+  await engineQueue.upsertJobScheduler('dns-recheck-schedule', { every: 60_000 }, { name: 'dns-recheck' });
   await engineQueue.upsertJobScheduler('history-import-schedule',
     { every: 15_000 }, { name: 'history-import' });
 

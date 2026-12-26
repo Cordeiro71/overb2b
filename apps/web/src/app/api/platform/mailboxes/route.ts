@@ -3,7 +3,6 @@ import { archiveMailbox, query } from '@overb2b/core';
 import { handleApiError, HttpError } from '@/lib/auth';
 import { connectMailbox, mailboxSchema } from '@/lib/mailboxes';
 import { requireOperator } from '@/lib/platform';
-import { testSmtpCredentials } from '@/lib/smtp-direct';
 
 const id = z.string().regex(/^[1-9]\d{0,17}$/);
 const delivery = mailboxSchema
@@ -19,18 +18,12 @@ export async function POST(req: Request) {
     const { organizationId, ...box } = parsed.data;
     if (!(await query('select 1 from organizations where id=$1', [organizationId])).rowCount)
       throw new HttpError('Organização não encontrada.', 404);
-    const { mailbox, dnsScore, credentials } = await connectMailbox(
+    const { dnsScore } = await connectMailbox(
       organizationId,
       { ...box, isSeedPool: false },
       true,
     );
-    const test = await testSmtpCredentials(credentials);
-    if (!test.ok)
-      await query("update mailboxes set status='error',last_error=$2 where id=$1", [
-        mailbox.id,
-        'SMTP: ' + (test.error || '').slice(0, 300),
-      ]);
-    return Response.json({ ok: test.ok, error: test.error, dns: dnsScore }, { status: 201 });
+    return Response.json({ ok: true, dns: dnsScore }, { status: 201 });
   } catch (e) {
     return handleApiError(e);
   }

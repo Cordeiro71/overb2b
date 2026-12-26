@@ -1,7 +1,9 @@
 import { z } from 'zod';
+import { ImapFlow } from 'imapflow';
 import { encryptJson, platformKeys, query, saveMailbox, type MailboxCredentials } from '@overb2b/core';
 import { HttpError } from './auth';
 import { assertPublicMailHost } from './mail-host';
+import { testSmtpCredentials } from './smtp-direct';
 
 export const MANAGED =
   'Esta caixa é gerenciada pela OverRoi. Fale com o suporte para mudar o acesso, o envio ou remover.';
@@ -11,14 +13,14 @@ export const mailboxSchema = z.object({
   email: z.string().email('E-mail inválido'),
   displayName: z.string().min(1, 'Informe o nome de exibição'),
   provider: z.enum(['google', 'microsoft', 'smtp']).default('smtp'),
-  smtpHost: z.string().min(2),
+  smtpHost: z.string().trim().min(2),
   smtpPort: z.coerce.number().int().min(1).max(65535).default(587),
   smtpSecure: z.boolean().default(false),
-  imapHost: z.string().min(2),
+  imapHost: z.string().trim().min(2),
   imapPort: z.coerce.number().int().min(1).max(65535).default(993),
   imapSecure: z.boolean().default(true),
-  username: z.string().min(1),
-  password: z.string().min(1),
+  username: z.string().trim().min(1),
+  password: z.string().min(1).max(400),
   dailyLimit: z.coerce.number().int().min(1).max(200).default(25),
   warmupEnabled: z.boolean().default(true),
   warmupMode: z.enum(['native', 'external', 'off']).default('native'),
@@ -28,6 +30,65 @@ export const mailboxSchema = z.object({
   skipWarmupLock: z.boolean().default(false),
 });
 export type MailboxInput = z.infer<typeof mailboxSchema>;
+
+type Connection =
+  | { ok: true; smtp: true; imap: true }
+  | { ok: false; smtp: boolean; imap: false | null; error: string };
+
+/** Autentica sem enviar e sem baixar mensagens ou alterar o estado de leitura. */
+export async function checkMailboxConnection(credentials: MailboxCredentials): Promise<Connection> {
+  if (!credentials.username?.trim() || !credentials.password)
+    return { ok: false, smtp: false, imap: null, error: 'Informe o usuário e a senha de envio.' };
+  try {
+    await assertPublicMailHost(credentials.smtpHost, credentials.imapHost);
+  } catch {
+    throw new HttpError('Confira os endereços dos servidores de envio e leitura.', 400);
+  }
+  const smtp = await testSmtpCredentials(credentials);
+  if (!smtp.ok)
+    return { ok: false, smtp: false, imap: null, error: smtp.error || 'Não conseguimos confirmar o envio.' };
+
+  try {
+    const client = new ImapFlow({
+      host: credentials.imapHost,
+      port: credentials.imapPort,
+      secure: credentials.imapSecure,
+      doSTARTTLS: credentials.imapSecure ? undefined : true,
+      auth: { user: credentials.username, pass: credentials.password },
+      logger: false,
+      disableAutoIdle: true,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 10_000,
+    });
+    client.on('error', () => client.close());
+    try {
+      await client.connect();
+      // PREAUTH não confirma a senha informada.
+      if (client.authenticated !== credentials.username) throw new Error();
+      await client.mailboxOpen('INBOX', { readOnly: true });
+    } finally {
+      client.close();
+    }
+    return { ok: true, smtp: true, imap: true };
+  } catch {
+    return {
+      ok: false, smtp: true, imap: false,
+      error: 'O envio funciona, mas não conseguimos ler as respostas. Confira o acesso IMAP no provedor.',
+    };
+  }
+}
+
+export class MailboxAccessError extends HttpError {
+  constructor(readonly result: Extract<Connection, { ok: false }>) {
+    super(result.error, 422);
+  }
+
+  response() {
+    const { error, ...connection } = this.result;
+    return Response.json({ error, connection }, { status: this.status });
+  }
+}
 
 /** Without the external service, the mailbox warms up in the network of the app. */
 export async function warmupMode(
@@ -39,7 +100,6 @@ export async function warmupMode(
 /** Connects a mailbox, or reconnects one that was removed. `managed` marks the ones delivered by the operator. */
 export async function connectMailbox(organizationId: string, body: MailboxInput, managed = false) {
   const email = body.email.trim().toLowerCase();
-  await assertPublicMailHost(body.smtpHost, body.imapHost);
   const credentials: MailboxCredentials = {
     smtpHost: body.smtpHost.trim(),
     smtpPort: body.smtpPort,
@@ -50,6 +110,8 @@ export async function connectMailbox(organizationId: string, body: MailboxInput,
     username: body.username.trim(),
     password: body.password,
   };
+  const connection = await checkMailboxConnection(credentials);
+  if (!connection.ok) throw new MailboxAccessError(connection);
   if (managed) {
     // Delivering again replaces the access. The history, the client and the warmup stay as they are.
     const { rows } = await query<{ id: string; email: string; status: string; dns_score: number }>(
@@ -68,7 +130,7 @@ export async function connectMailbox(organizationId: string, body: MailboxInput,
         body.skipWarmupLock,
       ],
     );
-    if (rows[0]) return { mailbox: rows[0], dnsScore: rows[0].dns_score, credentials };
+    if (rows[0]) return { mailbox: rows[0], dnsScore: rows[0].dns_score, connection };
   }
   const saved = await saveMailbox({
     organizationId,
@@ -90,5 +152,5 @@ export async function connectMailbox(organizationId: string, body: MailboxInput,
       'Esta caixa já está conectada. Use Editar para trocar a senha ou o cliente.',
       409,
     );
-  return { mailbox: saved, dnsScore: saved.dnsScore, credentials };
+  return { mailbox: saved, dnsScore: saved.dnsScore, connection };
 }
