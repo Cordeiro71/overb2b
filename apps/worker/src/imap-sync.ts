@@ -1,5 +1,6 @@
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
+import { isFirstTest } from './first-test-mail.js';
 import {
   analyzeInboundEmail,
   assertSafeWebhookUrl,
@@ -198,6 +199,7 @@ export async function syncSingleMailboxImap(mb: MailboxRow): Promise<number> {
 
       async function processMessage(uid: number, source: Buffer, received: unknown, validity: string) {
         const parsed = await simpleParser(source);
+        if (isFirstTest(parsed)) return false;
         const fromEmail = parsed.from?.value?.[0]?.address?.toLowerCase() || '';
         const fromName = parsed.from?.value?.[0]?.name || fromEmail;
         if (!fromEmail || fromEmail === mb.email.toLowerCase()) return false;

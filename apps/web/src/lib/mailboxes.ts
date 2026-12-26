@@ -10,6 +10,7 @@ export const MANAGED =
   'Esta caixa é gerenciada pela OverRoi. Fale com o suporte para mudar o acesso, o envio ou remover.';
 
 export const mailboxSchema = z.object({
+  guide: z.boolean().optional(),
   clientId: z.string().nullable().optional(),
   email: z.string().email('E-mail inválido'),
   displayName: z.string().min(1, 'Informe o nome de exibição'),
@@ -146,6 +147,7 @@ export async function connectMailbox(organizationId: string, body: MailboxInput,
   }
   const saved = await saveMailbox({
     organizationId,
+    accessChecked: body.guide && !managed,
     clientId: body.clientId || null,
     email,
     displayName: body.displayName,

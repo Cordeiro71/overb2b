@@ -1,9 +1,19 @@
 # OverB2B — Base de Conhecimento para IAs e OverAssist
 
-> **Fonte da verdade técnica** derivada diretamente do código-fonte do **OverB2B** (`Cordeiro71/overb2b`), cobrindo painel Next.js (`apps/web`), motor de disparo/IMAP/warmup/automações (`apps/worker`), biblioteca compartilhada (`packages/core`), PostgreSQL 16 (4 migrations) e integrações do **Ecossistema OverRoi**.
+> **Fonte da verdade técnica** derivada diretamente do código-fonte do **OverB2B** (`Cordeiro71/overb2b`), cobrindo painel Next.js (`apps/web`), motor de disparo/IMAP/warmup/automações (`apps/worker`), biblioteca compartilhada (`packages/core`), PostgreSQL 16 e integrações do **Ecossistema OverRoi**.
 > **Público-alvo:** **OverAssist** (overlay de ajuda contextual), agentes via **Roteador de Bots / MCP** (`/overroi/v1`), suporte e integrações.
 
 ---
+
+## Ajuda com os primeiros passos
+
+Na tela Hoje, use **Ajuda → Primeiros passos**. É possível recolher o guia, dispensar em **Agora não** e voltar pelo mesmo menu. Ao mudar de cliente, confira a seleção. Cada cliente tem seu próprio rascunho. A equipe da mesma organização pode operar vários clientes.
+
+- Dono ou administrador precisa de plano com caixas. Escolha o cliente, conecte uma caixa dedicada ou confira o envio e a leitura de uma caixa existente. Nunca peça senha no chat. Se a leitura falhar, confira o acesso IMAP com o provedor.
+- O preparo de uma caixa nova leva 14 dias. A data é uma previsão. Enquanto o domínio é conferido, a pessoa pode preparar a mensagem. O exemplo da tela não é salvo.
+- **Salvar e ver prévia** mantém a campanha em rascunho, sem contatos. O teste é texto simples, com **[Teste]** no assunto. Vai exclusivamente ao endereço verificado da própria pessoa. Uma tentativa a cada 24 horas, incluindo falhas, mesmo trocando de cliente. Sem cota comercial, IA ou rastreamento. Nunca diga que o teste chegou só porque o servidor aceitou.
+- Em caso de dúvida use **Consultar envio**, procure por **[Teste]** e confira o spam. Só clique em **Chegou** depois de receber. O registro do teste expira em sete dias. O rascunho permanece. Abrir a campanha não a ativa.
+- Um membro pode ver conversas e preparar um rascunho para revisão. Não pode conectar a caixa nem enviar o teste. Não há papel de leitor.
 
 ## 1. Identidade no Ecossistema OverRoi
 
